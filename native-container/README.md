@@ -1,0 +1,9 @@
+# NovaCloud original container runtime
+
+An initial from-scratch Linux x86-64 container launcher, separate from the original VM engine in native-vmm. It calls the Linux kernel directly and does not use Docker, LXC, containerd, runc, Podman or another runtime. It is not yet a production container platform.
+
+Run as a regular non-root user. The root filesystem must be a dedicated directory owned by that user, with an explicit .nova-rootfs marker; do not point it at your host filesystem or a directory concurrently modified by an untrusted process. The first implementation is intentionally constrained to a single static guest process with read-only rootfs, no guest network, inherited stdio only, no host device/proc mounts, bounded CPU/memory/file output/FDs and ten-second wall time. Requires Linux user/mount/PID/network/UTS/IPC namespaces, pivot_root, close_range, capability controls and seccomp; failure aborts rather than running on the host. No privileged service, host networking or disk formatting is required.
+
+Build `make -C native-container`; exercise `make -C native-container test` on a Linux development host permitting unprivileged namespaces and private mounts. The smoke guest verifies PID 1, UID/GID mapping, absence of host proc mount, read-only rootfs and forbidden network/process/namespace operations. This is not a certified security boundary; arbitrary untrusted tenant workloads must not be enabled before deeper review and isolation tests.
+
+Next: delegated cgroup v2 limits, persistent volume and image layer management, additional policy-reviewed syscall profiles, supervised multi-process workloads, rootfs validation against race conditions, network fabric, lifecycle service, API and integration with the existing dashboard. All NovaCloud core implementation stays independent of third-party container runtimes.

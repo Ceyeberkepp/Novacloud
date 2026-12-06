@@ -1,0 +1,141 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/audit.h>
+#include <linux/capability.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#if !defined(__linux__) || !defined(__x86_64__)
+#error This initial runtime requires Linux x86-64.
+#endif
+static void die(const char *s){perror(s);exit(125);}
+static void map_file(const char *path,const char *data){
+    int fd=open(path,O_WRONLY|O_CLOEXEC);if(fd<0)die(path);
+    size_t len=strlen(data);ssize_t n=write(fd,data,len);
+    if(n<0||(size_t)n!=len){if(n>=0)errno=EIO;die(path);}
+    if(close(fd)<0)die("close mapping");
+}
+static void root_check(const char *root,uid_t uid){
+    struct stat st;
+    if(!strcmp(root,"/")){errno=EINVAL;die("dedicated rootfs required");}
+    int fd=open(root,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)die("open rootfs");
+    if(fstat(fd,&st)<0)die("stat rootfs");
+    if(st.st_uid!=uid||(st.st_mode&0022)){errno=EPERM;die("rootfs must be owned by caller and not group/world writable");}
+    int marker=openat(fd,".nova-rootfs",O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(marker<0)die("rootfs marker .nova-rootfs");
+    if(fstat(marker,&st)<0)die("stat rootfs marker");
+    if(!S_ISREG(st.st_mode)||st.st_uid!=uid||(st.st_mode&0022)){errno=EPERM;die("invalid rootfs marker");}
+    if(close(marker)<0||close(fd)<0)die("close rootfs");
+}
+static void limits(void){
+    const struct {int kind;rlim_t val;} cap[]={
+        {RLIMIT_AS,128u*1024u*1024u},{RLIMIT_CPU,3},{RLIMIT_NOFILE,32},
+        {RLIMIT_CORE,0},{RLIMIT_FSIZE,1024u*1024u}
+    };
+    for(size_t i=0;i<sizeof(cap)/sizeof(cap[0]);i++){
+        struct rlimit old;if(getrlimit(cap[i].kind,&old)<0)die("getrlimit");
+        rlim_t v=old.rlim_max<cap[i].val?old.rlim_max:cap[i].val;
+        struct rlimit lim={v,v};if(setrlimit(cap[i].kind,&lim)<0)die("setrlimit");
+    }
+}
+static void drop_privileges(void){
+    for(int i=0;i<64;i++)if(prctl(PR_CAPBSET_DROP,i,0,0,0)<0&&errno!=EINVAL)die("drop capability bounding set");
+    if(prctl(PR_CAP_AMBIENT,PR_CAP_AMBIENT_CLEAR_ALL,0,0,0)<0)die("clear ambient capabilities");
+    struct __user_cap_header_struct hdr={.version=_LINUX_CAPABILITY_VERSION_3,.pid=0};
+    struct __user_cap_data_struct data[2]={{0}};
+    if(syscall(SYS_capset,&hdr,data)<0)die("drop capabilities");
+    if(prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0)<0)die("no_new_privs");
+}
+#define ALLOW(n) BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K,SYS_##n,0,1),BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ALLOW)
+static void seccomp_policy(void){
+    // Minimal, explicit allowlist. No process creation, networks or privileged syscalls.
+    struct sock_filter code[]={
+        BPF_STMT(BPF_LD|BPF_W|BPF_ABS,offsetof(struct seccomp_data,arch)),
+        BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K,AUDIT_ARCH_X86_64,1,0),
+        BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_LD|BPF_W|BPF_ABS,offsetof(struct seccomp_data,nr)),
+        ALLOW(read),ALLOW(write),ALLOW(close),ALLOW(fstat),ALLOW(newfstatat),
+        ALLOW(lseek),ALLOW(openat),ALLOW(mmap),ALLOW(mprotect),ALLOW(munmap),
+        ALLOW(brk),ALLOW(arch_prctl),ALLOW(set_tid_address),ALLOW(set_robust_list),
+        ALLOW(rseq),ALLOW(rt_sigaction),ALLOW(rt_sigprocmask),ALLOW(rt_sigreturn),
+        ALLOW(prlimit64),ALLOW(getrandom),ALLOW(futex),ALLOW(getpid),ALLOW(getppid),
+        ALLOW(getuid),ALLOW(geteuid),ALLOW(getgid),ALLOW(getegid),
+        ALLOW(clock_gettime),ALLOW(clock_nanosleep),ALLOW(nanosleep),ALLOW(getcwd),
+        ALLOW(readlink),ALLOW(readlinkat),ALLOW(access),ALLOW(faccessat2),
+        ALLOW(execve),ALLOW(exit),ALLOW(exit_group),
+        BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ERRNO|(EPERM&SECCOMP_RET_DATA))
+    };
+    struct sock_fprog p={.len=(unsigned short)(sizeof(code)/sizeof(code[0])),.filter=code};
+    if(prctl(PR_SET_SECCOMP,SECCOMP_MODE_FILTER,&p)<0)die("seccomp");
+}
+#undef ALLOW
+
+static volatile sig_atomic_t child_pid;
+static volatile sig_atomic_t timed_out;
+static void stop_child(int sig){
+    if(sig==SIGALRM)timed_out=1;
+    if(child_pid>0)kill((pid_t)child_pid,SIGKILL);
+}
+static void supervise(pid_t child){
+    child_pid=(sig_atomic_t)child;
+    struct sigaction sa={.sa_handler=stop_child};
+    sigemptyset(&sa.sa_mask);
+    if(sigaction(SIGALRM,&sa,NULL)<0||sigaction(SIGTERM,&sa,NULL)<0||sigaction(SIGINT,&sa,NULL)<0){
+        kill(child,SIGKILL);die("supervision");
+    }
+    alarm(10);
+    int status;while(waitpid(child,&status,0)<0){if(errno==EINTR)continue;die("waitpid");}
+    alarm(0);child_pid=0;
+    if(timed_out)exit(124);
+    if(WIFEXITED(status))exit(WEXITSTATUS(status));
+    if(WIFSIGNALED(status))exit(128+WTERMSIG(status));
+    exit(125);
+}
+static void guest(const char *root,char **argv){
+    if(prctl(PR_SET_PDEATHSIG,SIGKILL,0,0,0)<0)die("parent death signal");
+    // All mounts are confined to a private mount namespace. Nonrecursive bind excludes submounts.
+    if(mount(NULL,"/",NULL,MS_REC|MS_PRIVATE,NULL)<0)die("private mount tree");
+    if(mount(root,root,NULL,MS_BIND,NULL)<0)die("bind rootfs");
+    if(mount(NULL,root,NULL,MS_BIND|MS_REMOUNT|MS_RDONLY|MS_NODEV|MS_NOSUID,NULL)<0)die("read-only rootfs");
+    if(chdir(root)<0)die("chdir rootfs");
+    if(syscall(SYS_pivot_root,".",".")<0)die("pivot_root");
+    if(umount2(".",MNT_DETACH)<0)die("detach old root");
+    if(chdir("/")<0)die("chdir /");
+    if(syscall(SYS_close_range,3u,~0u,0u)<0)die("close inherited descriptors");
+    limits();drop_privileges();seccomp_policy();
+    char *const env[]={"PATH=/bin:/usr/bin","HOME=/","LANG=C",NULL};
+    execve(argv[0],argv,env);die("guest exec");
+}
+int main(int argc,char **argv){
+    if(argc<3||argv[2][0]!='/'){fprintf(stderr,"Usage: %s /dedicated/rootfs /absolute/guest-program [args...]\n",argv[0]);return 2;}
+    uid_t uid=getuid();gid_t gid=getgid();
+    if(!uid||!gid||uid!=geteuid()||gid!=getegid()){fputs("Run as an unprivileged user, not root or setuid/setgid.\n",stderr);return 125;}
+    char *root=realpath(argv[1],NULL);if(!root)die("resolve rootfs");
+    root_check(root,uid);
+    if(unshare(CLONE_NEWUSER)<0)die("user namespace");
+    char map[80];snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)uid);map_file("/proc/self/uid_map",map);
+    map_file("/proc/self/setgroups","deny");snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)gid);map_file("/proc/self/gid_map",map);
+    if(unshare(CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWUTS|CLONE_NEWIPC)<0)die("guest namespaces");
+    if(sethostname("novacloud-guest",15)<0)die("guest hostname");
+    pid_t child=fork();if(child<0)die("fork guest");
+    if(child==0)guest(root,&argv[2]);
+    free(root);supervise(child);
+    return 125;
+}
