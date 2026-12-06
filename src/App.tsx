@@ -91,6 +91,7 @@ export default function App() {
     if (!response.ok) throw new Error('Unable to load dashboard');
     const data = await response.json();
     setVms(data.vms || []);
+    if (data.nativeComputeError) console.warn(data.nativeComputeError);
     setApplications(data.applications || []);
     setDatabases(data.databases || []);
     setStorage(data.storage || []);
@@ -129,26 +130,21 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleToggleVmStatus = (vmId: string) => {
-    setVms((prev) =>
-      prev.map((vm) => {
-        if (vm.id === vmId) {
-          const nextStatus = vm.status === 'Running' ? 'Stopped' : 'Running';
-          return { ...vm, status: nextStatus };
-        }
-        return vm;
-      })
-    );
-    if (selectedVM && selectedVM.id === vmId) {
-      setSelectedVM((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: prev.status === 'Running' ? 'Stopped' : 'Running',
-            }
-          : null
-      );
+  const handleToggleVmStatus = async (vmId: string) => {
+    const vm = vms.find(item => item.id === vmId);
+    if (!vm || vm.tags?.provider !== 'nova-native') {
+      window.alert('Lifecycle actions are not connected for this inventory provider.');
+      return;
     }
+    try {
+      const response = await fetch('/api/native/compute/'+encodeURIComponent(vmId)+'/action', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:vm.status==='Running'?'stop':'start'})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error || 'VM operation failed');
+      setVms(prev=>prev.map(item=>item.id===vmId?result:item));
+      setSelectedVM(prev=>prev?.id===vmId?result:prev);
+    } catch(error){window.alert(error instanceof Error?error.message:'VM operation failed');}
   };
 
   const handleNavigate = (view: ActiveView, subTab?: string) => {
