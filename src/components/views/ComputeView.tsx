@@ -104,6 +104,10 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'All' | 'Running' | 'Stopped'>('All');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [nativeForm, setNativeForm] = useState(false);
+  const [nativeOptions,setNativeOptions] = useState<{images:string[];host:{acceleration:string}}|null>(null);
+  const [nativeBusy,setNativeBusy] = useState(false);
+  const [nativeError,setNativeError] = useState('');
 
   // Sub-items states
   const [images] = useState<OSImage[]>(INITIAL_IMAGES);
@@ -139,9 +143,7 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
   };
 
   const handleBulkTerminate = () => {
-    const count = selectedIds.length;
-    showToast(`Requested graceful ACPI termination signal for ${count} instance(s).`);
-    setSelectedIds([]);
+    showToast('Bulk termination is not available for this provider. Use individual VM power controls.');
   };
 
   const handleAddSSHKey = (e: React.FormEvent) => {
@@ -180,6 +182,19 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
     showToast(`Point-in-time snapshot "${newSnap.name}" created successfully.`);
   };
 
+  const openNativeForm = async () => {
+    setNativeForm(true); setNativeError(''); setNativeOptions(null);
+    try { const res=await fetch('/api/native/compute'); const data=await res.json(); if(!res.ok)throw new Error(data.error);setNativeOptions(data); }
+    catch(e){setNativeError(e instanceof Error?e.message:'Agent unavailable');}
+  };
+  const createNative = async (event:React.FormEvent<HTMLFormElement>)=>{
+    event.preventDefault();setNativeBusy(true);setNativeError('');
+    const data=new FormData(event.currentTarget);
+    try {
+      const response=await fetch('/api/native/compute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:data.get('name'),vcpu:Number(data.get('vcpu')),memoryMb:Number(data.get('memoryMb')),diskGb:Number(data.get('diskGb')),iso:data.get('iso')||undefined})});
+      const result=await response.json(); if(!response.ok)throw new Error(result.error);window.location.reload();
+    } catch(e){setNativeError(e instanceof Error?e.message:'Creation failed');}finally{setNativeBusy(false);}
+  };
   const safeVms = Array.isArray(vms) ? vms : [];
 
   // Metrics
@@ -196,8 +211,8 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
   const filteredVms = safeVms.filter((vm) => {
     const matchesSearch =
       vm.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      vm.ip.includes(searchTerm) ||
-      vm.type.toLowerCase().includes(searchTerm.toLowerCase());
+      (vm.ip || vm.privateIp || '').includes(searchTerm) ||
+      (vm.type || vm.os || '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === 'All' || vm.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -218,6 +233,21 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
 
   return (
     <div className="space-y-6 pb-12">
+      {nativeForm && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <form onSubmit={createNative} className={`w-full max-w-md rounded-xl border p-5 space-y-3 shadow-xl ${isLight?'bg-white border-slate-200 text-slate-900':'bg-slate-900 border-slate-700 text-slate-100'}`}>
+          <h2 className="font-semibold">Launch Instance</h2>
+          <p className="text-xs text-slate-400">Native local compute • lab administrator only. Creates a stopped VM on managed file storage.</p>
+          {nativeError && <p role="alert" className="text-sm text-red-500">{nativeError}</p>}
+          {nativeOptions && <><p className="text-xs text-slate-400">Acceleration: {nativeOptions.host.acceleration}</p>
+            <label className="block text-xs">Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,62}" className="block w-full rounded border p-2 bg-transparent" /></label>
+            <label className="block text-xs">vCPU<input name="vcpu" type="number" min="1" max="32" defaultValue="2" required className="block w-full rounded border p-2 bg-transparent" /></label>
+            <label className="block text-xs">RAM (MiB)<input name="memoryMb" type="number" min="512" max="65536" defaultValue="2048" required className="block w-full rounded border p-2 bg-transparent" /></label>
+            <label className="block text-xs">Disk (GiB)<input name="diskGb" type="number" min="4" max="512" defaultValue="16" required className="block w-full rounded border p-2 bg-transparent" /></label>
+            <label className="block text-xs">Installation ISO<select name="iso" className={`block w-full rounded border p-2 ${isLight?'bg-white':'bg-slate-900'}`}><option value="">Blank disk</option>{nativeOptions.images.map(image=><option key={image} value={image}>{image}</option>)}</select></label>
+          </>}
+          <div className="flex justify-end gap-2"><button type="button" disabled={nativeBusy} onClick={()=>setNativeForm(false)} className="px-3 py-2 text-xs rounded border">Cancel</button><button disabled={!nativeOptions||nativeBusy} type="submit" className="px-3 py-2 text-xs rounded bg-cyan-500 text-slate-950 font-semibold disabled:opacity-50">{nativeBusy?'Creating…':'Create VM'}</button></div>
+        </form>
+      </div>}
       {/* Toast feedback */}
       {toastMessage && (
         <div
@@ -273,7 +303,7 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
           )}
           <button
             id="compute-create-instance-btn"
-            onClick={onOpenCreateInstance}
+            onClick={openNativeForm}
             className="flex items-center gap-1.5 px-3.5 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded-lg shadow-sm hover:shadow-cyan-500/25 transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
@@ -623,10 +653,10 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
                           </span>
                         </td>
                         <td className="py-3 px-3 font-mono text-[11px] text-slate-300">
-                          {vm.type}
+                          {vm.type || vm.os}
                         </td>
                         <td className="py-3 px-3 font-mono text-[11px] text-slate-300">
-                          {vm.ip}
+                          {vm.ip || vm.privateIp}
                         </td>
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2">
@@ -640,7 +670,7 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
                           </div>
                         </td>
                         <td className="py-3 px-3 font-mono text-[11px] text-slate-400">
-                          {vm.zone}
+                          {vm.zone || vm.region}
                         </td>
                         <td className="py-3 px-3 text-slate-400 font-mono text-[11px] whitespace-nowrap">
                           {vm.created.split(' ')[0]}
