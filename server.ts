@@ -327,7 +327,7 @@ app.get('/api/system/summary', requireAuth, async (_req, res) => {
 });
 
 
-// Native compute is currently a single-host administrator-only lab service.
+// Compatibility-only QEMU/KVM lab agent; not the original native-vmm engine.
 // No Proxmox API calls, physical disk provisioning or cross-tenant access.
 async function isNovaAdmin(req: Request) {
   if (!req.session.userId) return false;
@@ -339,6 +339,7 @@ async function requireNovaAdmin(req: Request, res: Response, next: NextFunction)
   catch { res.status(503).json({error:'Unable to verify administrator access'}); }
 }
 async function nativeRequest(endpoint: string, method = 'GET', body?: unknown) {
+  if (process.env.NOVA_LEGACY_COMPUTE !== 'true') throw new Error('Original NovaCloud VM engine is in development; legacy QEMU/KVM is disabled');
   const token = process.env.NOVA_AGENT_TOKEN;
   if (!token) throw new Error('Native compute agent is not configured');
   const response = await fetch('http://127.0.0.1:9443'+endpoint, {
@@ -355,7 +356,7 @@ function mapNativeVm(vm: any) {
     id:vm.id, name:vm.name, status:vm.status, os:vm.iso || 'Blank disk',
     vcpu:vm.vcpu, memoryGb:vm.memoryMb/1024, storageGb:vm.diskGb,
     privateIp:'Unavailable', publicIp:'Unavailable', ip:'Unavailable',
-    type:'Nova native / '+vm.acceleration.toUpperCase(), zone:'Local lab', region:'local',
+    type:'Legacy lab / '+vm.acceleration.toUpperCase(), zone:'Local lab', region:'local',
     environment:'Testing', vpc:'Restricted user networking', subnet:'Unavailable',
     securityPolicy:'Local lab only', hostname:vm.name, created:vm.createdAt, uptime:'Unavailable',
     cpuUsagePct:0, memUsagePct:0, diskIops:0, networkInMb:0, networkOutMb:0,
@@ -417,7 +418,7 @@ function installConsoleRelay(server: http.Server) {
       return deny('403 Forbidden');
     consoleTickets.delete(match[1]);
     try {
-      if (!await consoleAuthorized(ticket.sid,ticket.user) || !process.env.NOVA_AGENT_TOKEN)
+      if (!await consoleAuthorized(ticket.sid,ticket.user) || process.env.NOVA_LEGACY_COMPUTE !== 'true' || !process.env.NOVA_AGENT_TOKEN)
         return deny('403 Forbidden');
     } catch { return deny('503 Service Unavailable'); }
     if (socket.destroyed) return;
@@ -463,7 +464,7 @@ app.get('/api/dashboard', requireAuth, async (_req, res) => {
   const byType = (type: string) => resources.rows.filter((row) => row.type === type).map((row) => ({ id: row.id, ...row.data }));
   let nativeVms: any[] = [];
   let nativeComputeError: string | null = null;
-  if (process.env.NOVA_AGENT_TOKEN && await isNovaAdmin(_req)) {
+  if (process.env.NOVA_LEGACY_COMPUTE === 'true' && process.env.NOVA_AGENT_TOKEN && await isNovaAdmin(_req)) {
     try {nativeVms=(await nativeRequest('/v1/instances')).map(mapNativeVm);}
     catch {nativeComputeError='Native agent unavailable; VM state is unknown';}
   }

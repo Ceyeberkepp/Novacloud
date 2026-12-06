@@ -236,7 +236,7 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
       {nativeForm && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
         <form onSubmit={createNative} className={`w-full max-w-md rounded-xl border p-5 space-y-3 shadow-xl ${isLight?'bg-white border-slate-200 text-slate-900':'bg-slate-900 border-slate-700 text-slate-100'}`}>
           <h2 className="font-semibold">Launch Instance</h2>
-          <p className="text-xs text-slate-400">Native local compute • lab administrator only. Creates a stopped VM on managed file storage.</p>
+          <p className="text-xs text-slate-400">Original NovaCloud virtualization is under development. The legacy lab backend is disabled unless explicitly enabled.</p>
           {nativeError && <p role="alert" className="text-sm text-red-500">{nativeError}</p>}
           {nativeOptions && <><p className="text-xs text-slate-400">Acceleration: {nativeOptions.host.acceleration}</p>
             <label className="block text-xs">Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,62}" className="block w-full rounded border p-2 bg-transparent" /></label>

@@ -1,5 +1,5 @@
 'use strict';
-// Local, operator-only QEMU engine. No raw block devices or host network changes.
+// Legacy, operator-only QEMU lab backend. NOT the original NovaCloud engine. No raw block devices or host network changes.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');

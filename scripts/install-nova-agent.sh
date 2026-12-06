@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Legacy lab backend only; the original NovaCloud engine lives in native-vmm/.
+[[ "${NOVA_LEGACY_COMPUTE:-false}" == true ]] || { echo 'Legacy QEMU/KVM installer disabled. Original NovaCloud engine: native-vmm/.' >&2; exit 1; }
 [[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
 APP=/opt/novacloud
 [[ -f "$APP/server/novaAgent.cjs" && -f "$APP/.env" ]] || { echo "Update NovaCloud before installing the agent"; exit 1; }
@@ -13,8 +15,8 @@ chmod 0700 /var/lib/novacloud-agent
 TOKEN=$(openssl rand -hex 32)
 umask 077
 printf 'NOVA_AGENT_TOKEN=%s\nNOVA_ALLOW_TCG=%s\n' "$TOKEN" "${NOVA_ALLOW_TCG:-false}" >/etc/novacloud-agent.env
-sed -i '/^NOVA_AGENT_TOKEN=/d' "$APP/.env"
-printf '\nNOVA_AGENT_TOKEN=%s\n' "$TOKEN" >>"$APP/.env"
+sed -i '/^NOVA_AGENT_TOKEN=/d; /^NOVA_LEGACY_COMPUTE=/d' "$APP/.env"
+printf '\nNOVA_AGENT_TOKEN=%s\nNOVA_LEGACY_COMPUTE=true\n' "$TOKEN" >>"$APP/.env"
 chown novacloud:novacloud "$APP/.env"
 chmod 600 "$APP/.env"
 install -d -m 0755 /usr/local/lib/novacloud
