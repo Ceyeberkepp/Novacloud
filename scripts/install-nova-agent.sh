@@ -46,3 +46,42 @@ systemctl restart nova-agent
 systemctl restart novacloud
 systemctl is-active nova-agent novacloud
 echo "Stage trusted ISO files in /var/lib/novacloud-agent/images as nova-compute-readable files. No physical disks were changed."
+
+# Configure the standard NovaCloud Nginx site to support private console WebSockets.
+# Preserve TLS and other site directives; skip sites without the standard location.
+SITE=/etc/nginx/sites-available/novacloud
+SNIPPET=/etc/nginx/snippets/novacloud-console.conf
+if [[ -f "$SITE" ]] && grep -Eq '^[[:space:]]*location / \{' "$SITE"; then
+  install -d -m 0755 /etc/nginx/snippets
+  cat >"$SNIPPET" <<'NGINX'
+location ^~ /api/native/console/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+    access_log off;
+}
+NGINX
+  chmod 644 "$SNIPPET"
+  BACKUP=$(mktemp)
+  cp "$SITE" "$BACKUP"
+  if ! grep -Fq 'include /etc/nginx/snippets/novacloud-console.conf;' "$SITE"; then
+    sed -i '/^[[:space:]]*location \/ {/i\    include /etc/nginx/snippets/novacloud-console.conf;' "$SITE"
+  fi
+  sed -i 's/proxy_set_header Host \$host;/proxy_set_header Host $http_host;/' "$SITE"
+  if nginx -t; then
+    systemctl reload nginx
+  else
+    cp "$BACKUP" "$SITE"
+    rm -f "$BACKUP"
+    echo "Nginx console configuration was not applied. Review the existing custom proxy configuration." >&2
+    exit 1
+  fi
+  rm -f "$BACKUP"
+else
+  echo "Custom proxy detected: forward /api/native/console/ WebSocket upgrades to 127.0.0.1:3000 and preserve Host." >&2
+fi

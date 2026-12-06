@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Maximize, Minimize, RefreshCw, Terminal, Clipboard } from 'lucide-react';
-// noVNC 1.7 ships an ES module without TypeScript declarations.
-import RFB from '@novnc/novnc';
 
 type ConsoleClient = EventTarget & {
   disconnect(): void;
@@ -38,6 +36,8 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
     setStatus('Connecting…');
     (async () => {
       try {
+        const { default: RFB } = await import('@novnc/novnc');
+        if (disposed) return;
         const response = await fetch('/api/native/compute/'+encodeURIComponent(id)+'/console-ticket',{
           method:'POST', credentials:'same-origin', signal:abort.signal
         });
@@ -72,7 +72,7 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
     catch {setNotice('Clipboard access unavailable in this browser');}
   };
   return (
-    <div ref={panel} className={`rounded-xl border border-slate-800 bg-slate-950 text-slate-200 flex flex-col overflow-hidden ${expanded?'fixed inset-0 z-[100] rounded-none':''} ${fullscreen?'h-screen':''}`}>
+    <div ref={panel} data-nova-console className={`rounded-xl border border-slate-800 bg-slate-950 text-slate-200 flex flex-col overflow-hidden ${expanded?'fixed inset-0 z-[100] rounded-none':''} ${fullscreen?'h-screen':''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 p-3 border-b border-slate-800">
         <div className="flex items-center gap-2 text-xs font-semibold">
           <Terminal className="w-4 h-4 text-cyan-400" />
