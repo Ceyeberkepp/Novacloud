@@ -121,5 +121,29 @@ const server=http.createServer(async(req,res)=>{
     return reply(400,{error:'Unsupported action'});
   }catch(e){return reply(409,{error:e.message});}finally{busy=false;}
 });
+// Relay only the selected running VM's private Unix VNC socket.
+const consoles = new Set();
+server.on('upgrade', (req, socket, head) => {
+  const deny = (status) => socket.end('HTTP/1.1 '+status+'\r\nConnection: close\r\n\r\n');
+  socket.on('error',()=>socket.destroy());
+  const supplied=Buffer.from(req.headers.authorization||''), expected=Buffer.from('Bearer '+token);
+  if(supplied.length!==expected.length||!crypto.timingSafeEqual(supplied,expected))return deny('401 Unauthorized');
+  const match=/^\/v1\/instances\/([0-9a-f-]{36})\/console$/.exec(req.url||'');
+  if(req.method!=='GET'||req.headers.upgrade!=='nova-vnc'||!match||!uuid.test(match[1])||head.length)return deny('400 Bad Request');
+  if(consoles.size>=16||consoles.has(match[1]))return deny('409 Conflict');
+  let vm;try{vm=read(match[1]);if(!pid(vm))return deny('409 Conflict');}catch{return deny('404 Not Found');}
+  consoles.add(vm.id);
+  const guest=net.createConnection(path.join(runtime,vm.id+'.vnc'));
+  let closed=false;
+  const cleanup=()=>{if(closed)return;closed=true;consoles.delete(vm.id);guest.destroy();socket.destroy();};
+  guest.setTimeout(10000,cleanup);
+  guest.on('error',cleanup);guest.on('close',cleanup);
+  socket.on('close',cleanup);
+  guest.once('connect',()=>{
+    guest.setTimeout(0);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: nova-vnc\r\n\r\n');
+    guest.pipe(socket);socket.pipe(guest);
+  });
+});
 server.requestTimeout=35000;
 server.listen(9443,'127.0.0.1',()=>console.log('Nova local compute agent ready'));

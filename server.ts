@@ -8,6 +8,8 @@ import os from 'os';
 import fs from 'fs';
 import http from 'http';
 import https from 'https';
+import crypto from 'node:crypto';
+import { WebSocketServer, createWebSocketStream } from 'ws';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
@@ -178,8 +180,9 @@ async function syncProxmoxInventory(force = false) {
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
+const sessionStore = new PgStore({ pool, createTableIfMissing: true });
 app.use(session({
-  store: new PgStore({ pool, createTableIfMissing: true }),
+  store: sessionStore,
   name: 'nova.sid',
   secret: process.env.SESSION_SECRET,
   resave: false,
@@ -373,6 +376,79 @@ app.post('/api/native/compute/:id/action',requireNovaAdmin,async(req,res)=>{
   catch(e){res.status(409).json({error:e instanceof Error?e.message:'Action failed'});}
 });
 
+// Single-use console tickets are scoped to a running VM, session and browser origin.
+const consoleTickets = new Map<string, { vm: string; user: string; sid: string; origin: string; expires: number }>();
+const consoleId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+app.post('/api/native/compute/:id/console-ticket', requireNovaAdmin, async (req, res) => {
+  const origin = req.get('origin');
+  if (!origin || origin !== req.protocol+'://'+req.get('host') || !consoleId.test(req.params.id))
+    return res.status(400).json({error:'Invalid console request'});
+  for (const [key,value] of consoleTickets) if(value.expires <= Date.now()) consoleTickets.delete(key);
+  if(consoleTickets.size >= 128) return res.status(429).json({error:'Console ticket limit reached'});
+  try {
+    const instances = await nativeRequest('/v1/instances');
+    if (!instances.some((vm: any) => vm.id === req.params.id && vm.status === 'Running'))
+      return res.status(409).json({error:'Start the VM before connecting'});
+    const ticket = crypto.randomBytes(32).toString('hex');
+    consoleTickets.set(ticket,{vm:req.params.id,user:req.session.userId!,sid:req.sessionID,origin,expires:Date.now()+30000});
+    res.set('Cache-Control','no-store').json({ticket});
+  } catch {res.status(503).json({error:'Native console unavailable'});}
+});
+async function consoleAuthorized(sid: string, user: string): Promise<boolean> {
+  const current = await new Promise<session.SessionData | null | undefined>((resolve,reject) =>
+    sessionStore.get(sid,(err,data)=>err?reject(err):resolve(data)));
+  if (!current || current.userId !== user) return false;
+  const result = await pool.query("SELECT id FROM users WHERE id=$1 AND active=TRUE AND role='admin'",[user]);
+  return result.rowCount === 1;
+}
+function installConsoleRelay(server: http.Server) {
+  const wss = new WebSocketServer({noServer:true,maxPayload:1024*1024,perMessageDeflate:false});
+  server.on('upgrade', async (req,socket,head) => {
+    if (!req.url?.startsWith('/api/native/console/')) return;
+    const deny = (status: string) => socket.end('HTTP/1.1 '+status+'\r\nConnection: close\r\n\r\n');
+    socket.on('error',()=>socket.destroy());
+    const match = /^\/api\/native\/console\/([a-f0-9]{64})$/.exec(req.url);
+    const ticket = match && consoleTickets.get(match[1]);
+    if (!ticket || !match || ticket.expires <= Date.now() || req.headers.origin !== ticket.origin)
+      return deny('403 Forbidden');
+    consoleTickets.delete(match[1]);
+    try {
+      if (!await consoleAuthorized(ticket.sid,ticket.user) || !process.env.NOVA_AGENT_TOKEN)
+        return deny('403 Forbidden');
+    } catch { return deny('503 Service Unavailable'); }
+    if (socket.destroyed) return;
+    wss.handleUpgrade(req,socket,head,ws => {
+      const bridge = createWebSocketStream(ws,{highWaterMark:65536});
+      const agent = http.request({hostname:'127.0.0.1',port:9443,path:'/v1/instances/'+ticket.vm+'/console',
+        headers:{Authorization:'Bearer '+process.env.NOVA_AGENT_TOKEN,Connection:'Upgrade',Upgrade:'nova-vnc'}});
+      let remote: import('node:stream').Duplex | undefined;
+      let closed = false;
+      let checking = false;
+      let alive = true;
+      const cleanup = () => {if(closed)return;closed=true;clearInterval(timer);agent.destroy();remote?.destroy();bridge.destroy();ws.terminate();};
+      const timer = setInterval(async () => {
+        if(!alive) return cleanup();
+        alive=false;ws.ping();
+        if(checking)return;
+        checking=true;
+        try {if(!await consoleAuthorized(ticket.sid,ticket.user)) cleanup();}
+        catch {cleanup();} finally {checking=false;}
+      },15000);
+      ws.on('pong',()=>{alive=true;});
+      ws.on('close',cleanup);ws.on('error',cleanup);bridge.on('error',cleanup);bridge.on('close',cleanup);
+      agent.setTimeout(10000,cleanup);
+      agent.on('error',cleanup);agent.on('response',response=>{response.resume();cleanup();});
+      agent.on('upgrade',(response,upstream,initial)=>{
+        if(closed || response.headers.upgrade !== 'nova-vnc'){upstream.destroy();cleanup();return;}
+        remote=upstream;upstream.setTimeout(0);upstream.on('error',cleanup);upstream.on('close',cleanup);
+        if(initial.length) bridge.write(initial);
+        upstream.pipe(bridge);bridge.pipe(upstream);
+      });
+      agent.end();
+    });
+  });
+}
+
 app.get('/api/dashboard', requireAuth, async (_req, res) => {
   try { await syncProxmoxInventory(); } catch (error) { console.error('Proxmox sync failed', error); }
   const [resources, activity] = await Promise.all([
@@ -467,7 +543,8 @@ async function startServer() {
     app.use(express.static(distPath));
     app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
   }
-  app.listen(port, '127.0.0.1', () => console.log(`Cyverax Nova listening on http://127.0.0.1:${port}`));
+  const server = app.listen(port, '127.0.0.1', () => console.log(`Cyverax Nova listening on http://127.0.0.1:${port}`));
+  installConsoleRelay(server);
 }
 
 startServer().catch((error) => {

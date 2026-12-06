@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { VMInstance } from '../../types';
+import { NativeVmConsole } from './NativeVmConsole';
 
 interface VmDetailViewProps {
   vm: VMInstance;
@@ -260,7 +261,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
             </button>
 
             <button
-              onClick={() => nativeLab ? showToast('Native graphical console is not connected yet.') : setActiveTab('console')}
+              onClick={() => setActiveTab('console')}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
                 isLight
                   ? 'text-cyan-700 bg-cyan-50 hover:bg-cyan-100 border-cyan-200'
@@ -336,7 +337,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
           return (
             <button
               key={tab.key}
-              onClick={() => nativeLab && tab.key !== 'overview' ? showToast('This tab is not connected to native compute yet.') : setActiveTab(tab.key)}
+              onClick={() => nativeLab && !['overview','console'].includes(tab.key) ? showToast('This tab is not connected to native compute yet.') : setActiveTab(tab.key)}
               className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 isActive
                   ? 'border-cyan-500 text-cyan-500 font-semibold'
@@ -767,7 +768,8 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
       )}
 
       {/* TAB CONTENT: 6. CONSOLE */}
-      {activeTab === 'console' && (
+      {activeTab === 'console' && nativeLab && <NativeVmConsole id={vm.id} name={vm.name} running={vm.status === 'Running'} />}
+      {activeTab === 'console' && !nativeLab && (
         <div className={`p-4 rounded-xl border font-mono text-xs ${
           isLight ? 'bg-slate-900 text-slate-200 border-slate-700 shadow-xs' : 'bg-slate-950 border-slate-800'
         }`}>
