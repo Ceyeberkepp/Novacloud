@@ -27,17 +27,32 @@ function save(vm) {
   const dest = file(vm.id), tmp = dest + '.tmp';
   fs.writeFileSync(tmp,JSON.stringify(vm), {mode:0o600}); fs.renameSync(tmp,dest);
 }
-function pid(vm) {
+function matchesProcess(p,vm) {
+  try {
+    if (!Number.isInteger(p) || p <= 1) return false;
+    const args=fs.readFileSync('/proc/'+p+'/cmdline','utf8').split('\0');
+    if (!args[0].includes('qemu-system-x86_64') || !args.includes('nova-'+vm.id)) return false;
+    process.kill(p,0); return true;
+  } catch { return false; }
+}
+function pidFromFile(vm) {
   try {
     const p = Number(fs.readFileSync(path.join(runtime, vm.id+'.pid'),'utf8'));
-    if (!Number.isInteger(p) || p <= 1) return null;
-    const args=fs.readFileSync('/proc/'+p+'/cmdline','utf8').split('\0');
-    if (!args[0].includes('qemu-system-x86_64') || !args.includes('nova-'+vm.id)) return null;
-    process.kill(p,0); return p;
+    return matchesProcess(p,vm)?p:null;
   } catch { return null; }
 }
+function pid(vm) {
+  const recorded=pidFromFile(vm);
+  if(recorded) return recorded;
+  // Recover lost/stale PID records; a live managed VM must not be archived or started twice.
+  for(const dir of fs.readdirSync('/proc')) {
+    if(/^\d+$/.test(dir)&&matchesProcess(Number(dir),vm))return Number(dir);
+  }
+  return null;
+}
 function facts(vm) { return {...vm,status:pid(vm)?'Running':'Stopped'}; }
-function all() { return fs.readdirSync(state).filter(x=>uuid.test(x.replace(/\.json$/,''))&&x.endsWith('.json')).map(x=>facts(read(x.slice(0,-5)))); }
+function records() { return fs.readdirSync(state).filter(x=>uuid.test(x.replace(/\.json$/,''))&&x.endsWith('.json')).map(x=>read(x.slice(0,-5))); }
+function all() { return records().filter(vm=>!vm.archivedAt).map(facts); }
 function capabilities() {
   let kvm=false; try { fs.accessSync('/dev/kvm',fs.constants.R_OK|fs.constants.W_OK); kvm=true; } catch {}
   return { kvm, acceleration:kvm?'kvm':'tcg', mode:'single-host-lab', hostname:os.hostname(), cpuCount:os.availableParallelism(), memoryBytes:os.totalmem() };
@@ -45,6 +60,7 @@ function capabilities() {
 function isoList() { return fs.readdirSync(images,{withFileTypes:true}).filter(x=>x.isFile()&&/^[a-zA-Z0-9._-]+\.iso$/i.test(x.name)).map(x=>x.name); }
 function diskPath(vm){return path.join(disks,vm.id+'.qcow2');}
 function start(vm) {
+  if (vm.archivedAt) throw new Error('VM is archived');
   if (pid(vm)) return facts(vm);
   const caps=capabilities();
   if(!caps.kvm && process.env.NOVA_ALLOW_TCG!=='true') throw new Error('KVM unavailable; TCG requires explicit lab opt-in');
@@ -54,11 +70,11 @@ function start(vm) {
   const args=['-daemonize','-name','nova-'+vm.id,'-uuid',vm.id,'-pidfile',path.join(runtime,vm.id+'.pid'),'-qmp','unix:'+path.join(runtime,vm.id+'.qmp')+',server=on,wait=off','-machine','q35,accel='+caps.acceleration,'-cpu',caps.kvm?'host':'max','-smp',String(vm.vcpu),'-m',String(vm.memoryMb),'-drive','file='+disk+',format=qcow2,if=virtio','-display','none','-vnc','unix:'+path.join(runtime,vm.id+'.vnc'),'-nic','user,restrict=on,model=virtio-net-pci','-serial','none'];
   if(vm.iso) {
     if(!isoList().includes(vm.iso)) throw new Error('Selected ISO is not staged');
-    args.push('-drive','file='+path.join(images,vm.iso)+',media=cdrom,readonly=on','-boot','order=c,once=d');
+    args.push('-drive','file='+path.join(images,vm.iso)+',media=cdrom,readonly=on','-boot',vm.isoBooted?'order=c':'order=c,once=d');
   }
   run('qemu-system-x86_64',args);
   if(!pid(vm)) throw new Error('QEMU did not remain running');
-  vm.acceleration=caps.acceleration; save(vm); return facts(vm);
+  vm.acceleration=caps.acceleration; if(vm.iso)vm.isoBooted=true; save(vm); return facts(vm);
 }
 function qmpPowerdown(vm) {
   return new Promise((resolve,reject)=>{
@@ -82,11 +98,26 @@ async function stop(vm){
   for(let n=0;n<40;n++){if(!pid(vm))return facts(vm);await new Promise(r=>setTimeout(r,500));}
   throw new Error('Guest did not shut down; VM remains running');
 }
+async function restart(vm) {
+  if (!pid(vm)) throw new Error('Start the VM before restarting');
+  await stop(vm);
+  // A restart never force-kills a guest that refuses an ACPI shutdown.
+  vm.isoBooted=true;
+  return start(vm);
+}
+function archive(vm,confirmName) {
+  if(confirmName!==vm.name) throw new Error('VM name confirmation is required');
+  if(pid(vm))throw new Error('Shut down the VM before deleting it');
+  if(!fs.lstatSync(diskPath(vm)).isFile())throw new Error('Managed disk missing or invalid');
+  vm.archivedAt=vm.archivedAt||new Date().toISOString();
+  save(vm);
+  return {id:vm.id,archived:true,archivedAt:vm.archivedAt};
+}
 function create(body) {
   const {name,vcpu,memoryMb,diskGb,iso}=body;
   if(typeof name!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(name)|| !Number.isInteger(vcpu)||vcpu<1||vcpu>32||!Number.isInteger(memoryMb)||memoryMb<512||memoryMb>65536||!Number.isInteger(diskGb)||diskGb<4||diskGb>512)throw new Error('Invalid VM configuration');
   if(iso!==undefined && (typeof iso!=='string'||!isoList().includes(iso)))throw new Error('Select a staged ISO');
-  const reserved=all().reduce((acc,vm)=>acc+vm.diskGb,0);
+  const reserved=records().reduce((acc,vm)=>acc+vm.diskGb,0);
   const stat=fs.statfsSync(disks);
   if((reserved+diskGb)*1073741824 > Number(stat.blocks)*Number(stat.bsize) || diskGb*1073741824 > Number(stat.bavail)*Number(stat.bsize))throw new Error('Insufficient managed storage capacity');
   const vm={id:crypto.randomUUID(),name,vcpu,memoryMb,diskGb,iso,createdAt:new Date().toISOString(),acceleration:capabilities().acceleration};
@@ -116,6 +147,9 @@ const server=http.createServer(async(req,res)=>{
     const match=/^\/v1\/instances\/([0-9a-f-]+)\/action$/.exec(url.pathname);
     if(!match)return reply(404,{error:'Not found'});
     const vm=read(match[1]);
+    if(vm.archivedAt && body.action!=='delete')return reply(404,{error:'VM is archived'});
+    if(body.action==='restart')return reply(200,await restart(vm));
+    if(body.action==='delete')return reply(200,archive(vm,body.confirmName));
     if(body.action==='start')return reply(200,start(vm));
     if(body.action==='stop')return reply(200,await stop(vm));
     return reply(400,{error:'Unsupported action'});
@@ -131,7 +165,7 @@ server.on('upgrade', (req, socket, head) => {
   const match=/^\/v1\/instances\/([0-9a-f-]{36})\/console$/.exec(req.url||'');
   if(req.method!=='GET'||req.headers.upgrade!=='nova-vnc'||!match||!uuid.test(match[1])||head.length)return deny('400 Bad Request');
   if(consoles.size>=16||consoles.has(match[1]))return deny('409 Conflict');
-  let vm;try{vm=read(match[1]);if(!pid(vm))return deny('409 Conflict');}catch{return deny('404 Not Found');}
+  let vm;try{vm=read(match[1]);if(vm.archivedAt||!pid(vm))return deny('409 Conflict');}catch{return deny('404 Not Found');}
   consoles.add(vm.id);
   const guest=net.createConnection(path.join(runtime,vm.id+'.vnc'));
   let closed=false;

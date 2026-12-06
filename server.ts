@@ -344,7 +344,7 @@ async function nativeRequest(endpoint: string, method = 'GET', body?: unknown) {
   const response = await fetch('http://127.0.0.1:9443'+endpoint, {
     method, headers: {Authorization: 'Bearer '+token, 'Content-Type':'application/json'},
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(35000),
+    signal: AbortSignal.timeout(endpoint.endsWith('/action') ? 65000 : 35000),
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Native compute request failed');
@@ -371,8 +371,12 @@ app.post('/api/native/compute', requireNovaAdmin, async (req,res)=>{
   catch(e){res.status(409).json({error:e instanceof Error?e.message:'Creation failed'});}
 });
 app.post('/api/native/compute/:id/action',requireNovaAdmin,async(req,res)=>{
-  if(!/^[0-9a-f-]{36}$/.test(req.params.id)||!['start','stop'].includes(req.body?.action))return res.status(400).json({error:'Invalid action'});
-  try {res.json(mapNativeVm(await nativeRequest('/v1/instances/'+req.params.id+'/action','POST',{action:req.body.action})));}
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(req.params.id)||!['start','stop','restart','delete'].includes(req.body?.action))return res.status(400).json({error:'Invalid action'});
+  if(req.body.action==='delete' && typeof req.body.confirmName!=='string')return res.status(400).json({error:'Confirm the VM name'});
+  try {
+    const result=await nativeRequest('/v1/instances/'+req.params.id+'/action','POST',{action:req.body.action,confirmName:req.body.confirmName});
+    res.json(req.body.action==='delete'?result:mapNativeVm(result));
+  }
   catch(e){res.status(409).json({error:e instanceof Error?e.message:'Action failed'});}
 });
 

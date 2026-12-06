@@ -32,6 +32,9 @@ interface VmDetailViewProps {
   vm: VMInstance;
   onBack: () => void;
   onToggleStatus: (id: string) => void;
+  onRestart: (id: string) => void;
+  onDelete: (id: string, name: string) => void;
+  busy: boolean;
   themeMode: 'dark' | 'light';
 }
 
@@ -50,6 +53,9 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
   vm,
   onBack,
   onToggleStatus,
+  onRestart,
+  onDelete,
+  busy,
   themeMode,
 }) => {
   const nativeLab = vm.tags?.provider === 'nova-native';
@@ -222,8 +228,11 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
           </div>
 
           {/* Action Buttons from Brief */}
+          {busy && <p role="status" className="text-xs text-slate-400">VM operation in progress…</p>}
           <div className="flex flex-wrap items-center gap-2">
             <button
+              disabled={busy}
+              aria-busy={busy}
               onClick={() => onToggleStatus(vm.id)}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
                 vm.status === 'Running'
@@ -247,8 +256,10 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
             </button>
 
             <button
+              disabled={busy || (nativeLab && vm.status !== 'Running')}
               onClick={() => {
-                showToast('Restart is not connected yet. Use Stop then Start.');
+                if(!nativeLab){showToast('Restart is not available for this inventory provider.');return;}
+                onRestart(vm.id);
               }}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
                 isLight
@@ -305,8 +316,13 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
             </button>
 
             <button
+              disabled={busy || (nativeLab && vm.status === 'Running')}
               onClick={() => {
-                showToast('Deletion is not connected yet. No disks were changed.');
+                if(!nativeLab){showToast('Deletion is not available for this inventory provider.');return;}
+                const confirmation=window.prompt('Type '+vm.name+' to delete this stopped VM from inventory. Its disk is retained for recovery.');
+                if(confirmation===null)return;
+                if(confirmation!==vm.name){showToast('VM name did not match. Nothing was deleted.');return;}
+                onDelete(vm.id,confirmation);
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-500 hover:text-red-600 bg-red-500/10 hover:bg-red-500/20 rounded-md border border-red-500/30 transition-colors cursor-pointer"
             >
