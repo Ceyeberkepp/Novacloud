@@ -323,6 +323,56 @@ app.get('/api/system/summary', requireAuth, async (_req, res) => {
   });
 });
 
+
+// Native compute is currently a single-host administrator-only lab service.
+// No Proxmox API calls, physical disk provisioning or cross-tenant access.
+async function isNovaAdmin(req: Request) {
+  if (!req.session.userId) return false;
+  const result = await pool.query('SELECT role FROM users WHERE id = $1 AND active = TRUE', [req.session.userId]);
+  return result.rows[0]?.role === 'admin';
+}
+async function requireNovaAdmin(req: Request, res: Response, next: NextFunction) {
+  try { if (!await isNovaAdmin(req)) return res.status(403).json({error:'Administrator access required'}); next(); }
+  catch { res.status(503).json({error:'Unable to verify administrator access'}); }
+}
+async function nativeRequest(endpoint: string, method = 'GET', body?: unknown) {
+  const token = process.env.NOVA_AGENT_TOKEN;
+  if (!token) throw new Error('Native compute agent is not configured');
+  const response = await fetch('http://127.0.0.1:9443'+endpoint, {
+    method, headers: {Authorization: 'Bearer '+token, 'Content-Type':'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(35000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Native compute request failed');
+  return result;
+}
+function mapNativeVm(vm: any) {
+  return {
+    id:vm.id, name:vm.name, status:vm.status, os:vm.iso || 'Blank disk',
+    vcpu:vm.vcpu, memoryGb:vm.memoryMb/1024, storageGb:vm.diskGb,
+    privateIp:'Unavailable', publicIp:'Unavailable', ip:'Unavailable',
+    type:'Nova native / '+vm.acceleration.toUpperCase(), zone:'Local lab', region:'local',
+    environment:'Testing', vpc:'Restricted user networking', subnet:'Unavailable',
+    securityPolicy:'Local lab only', hostname:vm.name, created:vm.createdAt, uptime:'Unavailable',
+    cpuUsagePct:0, memUsagePct:0, diskIops:0, networkInMb:0, networkOutMb:0,
+    tags:{provider:'nova-native', acceleration:vm.acceleration}, attachedDisks:[{name:'root',sizeGb:vm.diskGb,type:'qcow2',mount:'Guest-managed'}],snapshots:[]
+  };
+}
+app.get('/api/native/compute', requireNovaAdmin, async (_req,res) => {
+  try { const [host,images,instances]=await Promise.all([nativeRequest('/v1/host'),nativeRequest('/v1/images'),nativeRequest('/v1/instances')]);res.json({host,images,instances:instances.map(mapNativeVm)}); }
+  catch(e) {res.status(503).json({error:e instanceof Error?e.message:'Agent unavailable'});}
+});
+app.post('/api/native/compute', requireNovaAdmin, async (req,res)=>{
+  try {res.status(201).json(mapNativeVm(await nativeRequest('/v1/instances','POST',req.body)));}
+  catch(e){res.status(409).json({error:e instanceof Error?e.message:'Creation failed'});}
+});
+app.post('/api/native/compute/:id/action',requireNovaAdmin,async(req,res)=>{
+  if(!/^[0-9a-f-]{36}$/.test(req.params.id)||!['start','stop'].includes(req.body?.action))return res.status(400).json({error:'Invalid action'});
+  try {res.json(mapNativeVm(await nativeRequest('/v1/instances/'+req.params.id+'/action','POST',{action:req.body.action})));}
+  catch(e){res.status(409).json({error:e instanceof Error?e.message:'Action failed'});}
+});
+
 app.get('/api/dashboard', requireAuth, async (_req, res) => {
   try { await syncProxmoxInventory(); } catch (error) { console.error('Proxmox sync failed', error); }
   const [resources, activity] = await Promise.all([
@@ -331,8 +381,15 @@ app.get('/api/dashboard', requireAuth, async (_req, res) => {
                        created_at AS timestamp FROM activity_events ORDER BY created_at DESC LIMIT 20`),
   ]);
   const byType = (type: string) => resources.rows.filter((row) => row.type === type).map((row) => ({ id: row.id, ...row.data }));
+  let nativeVms: any[] = [];
+  let nativeComputeError: string | null = null;
+  if (process.env.NOVA_AGENT_TOKEN && await isNovaAdmin(_req)) {
+    try {nativeVms=(await nativeRequest('/v1/instances')).map(mapNativeVm);}
+    catch {nativeComputeError='Native agent unavailable; VM state is unknown';}
+  }
   res.json({
-    vms: byType('vm'),
+    vms: [...byType('vm'), ...nativeVms],
+    nativeComputeError,
     applications: byType('application'),
     databases: byType('database'),
     storage: byType('storage'),

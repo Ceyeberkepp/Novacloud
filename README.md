@@ -78,3 +78,8 @@ PROXMOX_VERIFY_TLS=true
 If your Proxmox node uses a self-signed certificate during initial testing, set `PROXMOX_VERIFY_TLS=false`. Prefer a trusted certificate for production.
 
 The dashboard refresh path performs a cached Proxmox inventory sync (at most once every 30 seconds). You can also trigger a provider sync through `POST /api/providers/proxmox/sync` while authenticated.
+
+
+## Native compute (local lab preview)
+
+The Nova Agent is independent of Proxmox. After updating the controller, install it explicitly using `sudo bash scripts/install-nova-agent.sh`. For a nested LightNAS test container without KVM, use `sudo NOVA_ALLOW_TCG=true bash scripts/install-nova-agent.sh` only for testing. Physical disks are never initialized. Stage trusted ISO files in `/var/lib/novacloud-agent/images` with ownership/read access for `nova-compute`. The Compute page can create stopped VMs and start or request graceful shutdown. Agent is loopback-only and accessible only to controller administrators; this is not production multi-tenant compute. Console, live guest telemetry, snapshots and storage management remain pending.
