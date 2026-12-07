@@ -274,6 +274,21 @@ int main(void){
             assert(v->ip==NOVA_BOOT_ADDRESS+(take?4:2));
         }
     }
+    // ENTER/LEAVE frame allocation and nested frame copying.
+    const uint8_t enter[]={0xc8,8,0,0,0xc9,0xf4};
+    load(v,enter,sizeof(enter));v->regs[NOVA_BP]=0x9000;v->flags=0x843;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_BP]==0x7bfe&&v->regs[NOVA_SP]==0x7bf6);
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_BP]==0x9000&&v->regs[NOVA_SP]==0x7c00&&v->flags==0x843);
+    const uint8_t nested[]={0xc8,0,0,0x22,0xf4};
+    load(v,nested,sizeof(nested));v->regs[NOVA_BP]=0x9000;
+    v->ram[0x8ffe]=0x34;v->ram[0x8fff]=0x12;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_BP]==0x7bfe&&v->regs[NOVA_SP]==0x7bfa);
+    assert(v->ram[0x7bfc]==0x34&&v->ram[0x7bfd]==0x12&&v->ram[0x7bfa]==0xfe&&v->ram[0x7bfb]==0x7b);
+    const uint8_t farload[]={0xc4,0x06,0,0x80,0xc5,0x1e,0,0x80,0xf4};
+    load(v,farload,sizeof(farload));v->ram[0x8000]=0x78;v->ram[0x8001]=0x56;v->ram[0x8002]=0x34;v->ram[0x8003]=0x12;
+    assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0x5678&&v->regs[NOVA_BX]==0x5678&&v->seg[NOVA_ES]==0x1234&&v->seg[NOVA_DS]==0x1234);
+    const uint8_t badfarload[]={0xc4,0xc0};
+    load(v,badfarload,sizeof(badfarload));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS&&v->seg[NOVA_ES]==0);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
     return 0;
 }

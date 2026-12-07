@@ -538,6 +538,35 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             }
             break;
         }
+        // ENTER: bounded nesting, 16-bit stack and frame offsets.
+        case 0xc8:{
+            uint16_t allocation=fetch16(v);
+            unsigned level=fetch8(v)&31u;
+            uint16_t bp=v->regs[NOVA_BP];
+            push(v,bp);
+            uint16_t frame=v->regs[NOVA_SP];
+            if(level){
+                for(unsigned i=1;i<level;i++){
+                    bp=(uint16_t)(bp-2);
+                    push(v,read16(v,v->seg[NOVA_SS],bp));
+                }
+                push(v,frame);
+            }
+            v->regs[NOVA_BP]=frame;
+            v->regs[NOVA_SP]=(uint16_t)(v->regs[NOVA_SP]-allocation);
+            break;
+        }
+        // LES/LDS load a far pointer from guest memory, never a host pointer.
+        case 0xc4:case 0xc5:{
+            uint8_t m=fetch8(v);
+            operand rm=decode_rm(v,m,override);
+            if(rm.reg)goto unsupported;
+            uint16_t offset=read16(v,rm.segment,rm.offset);
+            uint16_t segment=read16(v,rm.segment,(uint16_t)(rm.offset+2));
+            v->regs[(m>>3)&7u]=offset;
+            v->seg[op==0xc4?NOVA_ES:NOVA_DS]=segment;
+            break;
+        }
         case 0xc9:v->regs[NOVA_SP]=v->regs[NOVA_BP];v->regs[NOVA_BP]=pop(v);break;
         case 0x0c:case 0x0d:case 0x24:case 0x25:case 0x34:case 0x35:{
             bool word=(op&1)!=0;
