@@ -12,3 +12,18 @@ if ./nova-container --wall-seconds 0 "$root" /guest; then echo "FAIL: invalid ti
 ./nova-container "$root" /guest 9<"$root/.nova-rootfs"
 ./nova-container --memory-mib 64 --cpu-seconds 2 --wall-seconds 5 --file-mib 2 --fds 16 "$root" /guest custom
 test ! -e "$root/host-write"
+
+mkdir "$root/tmp"
+./nova-container --memory-mib 64 --cpu-seconds 2 --wall-seconds 5 --tmp-mib 1 "$root" /guest scratch
+test -z "$(ls -A "$root/tmp")"
+set +e
+./nova-container --wall-seconds 1 "$root" /guest timeout
+status=$?
+set -e
+test "$status" -eq 124
+if ./nova-container --memory-mib 4097 "$root" /guest; then echo "FAIL: invalid memory accepted"; exit 1; fi
+if ./nova-container --tmp-mib 65 "$root" /guest; then echo "FAIL: invalid tmp limit accepted"; exit 1; fi
+rmdir "$root/tmp"
+ln -s / "$root/tmp"
+if ./nova-container --tmp-mib 1 "$root" /guest; then echo "FAIL: symlink tmp accepted"; exit 1; fi
+echo "PASS: resource limits, bounded private temporary storage, timeout and mountpoint validation."

@@ -11,3 +11,13 @@ Next: delegated cgroup v2 limits, persistent volume and image layer management, 
 ### Native resource controls
 
 The launcher accepts explicit per-process limits before the rootfs path: `--memory-mib 16..4096`, `--cpu-seconds 1..3600`, `--wall-seconds 1..86400`, `--file-mib 1..1024`, and `--fds 3..1024`. Defaults remain 128 MiB address space, 3 CPU seconds, 10 wall seconds, 1 MiB maximum file size and 32 open descriptors. Existing host hard limits cannot be raised. Example: `./nova-container --memory-mib 256 --cpu-seconds 30 --wall-seconds 60 /private/rootfs /app`. These are process rlimits and a supervisor timeout, not delegated cgroup aggregate accounting; the isolation and single-process restrictions remain unchanged. Only a trusted deployment controller should select resource values.
+
+### Bounded ephemeral scratch storage
+
+Use `--tmp-mib 0..64` (default 0) to provide private writable temporary storage while retaining the read-only root filesystem. Requires a real /tmp directory inside the rootfs; symlinks are rejected. The runtime mounts a private non-executable, no-device, no-setuid tmpfs with a 4096-inode ceiling. Created files disappear at shutdown and do not modify the underlying rootfs.
+
+```sh
+./native-container --memory-mib 64 --cpu-seconds 2 --wall-seconds 15 --tmp-mib 8 /path/to/dedicated/rootfs /guest
+```
+
+A supervisor-lifetime pipe closes the race between fork and setting the parent-death signal; it is closed before exec. The smoke test covers temporary file operations and exhaustion, no underlying rootfs changes, wall timeout exit code 124, and refusal of symlink mountpoints. The operator must exclusively control the dedicated rootfs and inherited stdio. This remains a single-process prototype rather than a production tenant boundary.

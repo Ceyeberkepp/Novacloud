@@ -23,6 +23,27 @@ int main(int argc,char **argv){
         if(getrlimit(RLIMIT_FSIZE,&lim)<0||lim.rlim_cur!=2u*1024u*1024u)return 22;
         if(getrlimit(RLIMIT_NOFILE,&lim)<0||lim.rlim_cur!=16)return 23;
     }
+    if(argc>1&&!strcmp(argv[1],"timeout")){sleep(5);return 23;}
+    if(argc>1&&!strcmp(argv[1],"scratch")){
+        struct rlimit lim;
+        if(getrlimit(RLIMIT_AS,&lim)<0||lim.rlim_cur!=64u*1024u*1024u)return 24;
+        if(getrlimit(RLIMIT_CPU,&lim)<0||lim.rlim_cur!=2)return 25;
+        fd=open("/tmp/guest-data",O_CREAT|O_EXCL|O_WRONLY,0600);
+        if(fd<0)return 26;
+        if(write(fd,"nova",4)!=4||close(fd)<0)return 27;
+        if(rename("/tmp/guest-data","/tmp/moved")<0)return 28;
+        fd=open("/tmp/moved",O_RDONLY);if(fd<0)return 29;
+        char data[4];if(read(fd,data,sizeof(data))!=4||memcmp(data,"nova",4)||close(fd)<0)return 30;
+        if(unlink("/tmp/moved")<0)return 31;
+        // Fill the 1 MiB scratch filesystem; the next allocation must fail.
+        fd=open("/tmp/full",O_CREAT|O_WRONLY,0600);if(fd<0)return 32;
+        char page[4096]={0};
+        for(unsigned i=0;i<256;i++)if(write(fd,page,sizeof(page))!=sizeof(page))return 33;
+        if(close(fd)<0)return 34;
+        fd=open("/tmp/overflow",O_CREAT|O_WRONLY,0600);if(fd<0)return 35;
+        if(write(fd,page,sizeof(page))>=0||errno!=ENOSPC)return 36;
+        close(fd);
+    }
     const char ok[]="PASS: isolated PID/user namespace, private rootfs, read-only mounts, no sockets, no new namespaces or processes.\n";
     return write(1,ok,sizeof(ok)-1)==sizeof(ok)-1?0:19;
 }

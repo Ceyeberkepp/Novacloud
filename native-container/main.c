@@ -46,9 +46,9 @@ static void root_check(const char *root,uid_t uid){
     if(close(marker)<0||close(fd)<0)die("close rootfs");
 }
 typedef struct {
-    unsigned memory_mib,cpu_seconds,wall_seconds,file_mib,fds;
+    unsigned memory_mib,cpu_seconds,wall_seconds,file_mib,fds,tmp_mib;
 } run_config;
-static const run_config default_config={128,3,10,1,32};
+static const run_config default_config={128,3,10,1,32,0};
 static void limits(const run_config *cfg){
     const struct {int kind;rlim_t val;} cap[]={
         {RLIMIT_AS,(rlim_t)cfg->memory_mib*1024u*1024u},
@@ -85,6 +85,10 @@ static void seccomp_policy(void){
         ALLOW(getuid),ALLOW(geteuid),ALLOW(getgid),ALLOW(getegid),
         ALLOW(clock_gettime),ALLOW(clock_nanosleep),ALLOW(nanosleep),ALLOW(getcwd),
         ALLOW(readlink),ALLOW(readlinkat),ALLOW(access),ALLOW(faccessat2),
+        // Ordinary file operations for private bounded /tmp; root remains read-only.
+        ALLOW(unlinkat),ALLOW(unlink),ALLOW(mkdirat),ALLOW(mkdir),ALLOW(rmdir),
+        ALLOW(renameat),ALLOW(renameat2),ALLOW(rename),ALLOW(getdents64),
+        ALLOW(ftruncate),ALLOW(fsync),ALLOW(fdatasync),ALLOW(umask),
         ALLOW(execve),ALLOW(exit),ALLOW(exit_group),
         BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ERRNO|(EPERM&SECCOMP_RET_DATA))
     };
@@ -99,7 +103,7 @@ static void stop_child(int sig){
     if(sig==SIGALRM)timed_out=1;
     if(child_pid>0)kill((pid_t)child_pid,SIGKILL);
 }
-static void supervise(pid_t child,unsigned wall_seconds){
+static void supervise(pid_t child,unsigned wall_seconds,int lifetime_fd){
     child_pid=(sig_atomic_t)child;
     struct sigaction sa={.sa_handler=stop_child};
     sigemptyset(&sa.sa_mask);
@@ -108,14 +112,20 @@ static void supervise(pid_t child,unsigned wall_seconds){
     }
     alarm(wall_seconds);
     int status;while(waitpid(child,&status,0)<0){if(errno==EINTR)continue;die("waitpid");}
-    alarm(0);child_pid=0;
+    alarm(0);child_pid=0;close(lifetime_fd);
     if(timed_out)exit(124);
     if(WIFEXITED(status))exit(WEXITSTATUS(status));
     if(WIFSIGNALED(status))exit(128+WTERMSIG(status));
     exit(125);
 }
-static void guest(const char *root,char **argv,const run_config *cfg){
+static void guest(const char *root,char **argv,const run_config *cfg,int lifetime_read,int lifetime_write){
     if(prctl(PR_SET_PDEATHSIG,SIGKILL,0,0,0)<0)die("parent death signal");
+    // Parent may have died before PR_SET_PDEATHSIG. The pipe is held open
+    // by the supervisor for its lifetime, and is never inherited by guest code.
+    close(lifetime_write);
+    char byte;
+    if(read(lifetime_read,&byte,1)!=-1||errno!=EAGAIN){errno=ECHILD;die("supervisor disappeared");}
+    close(lifetime_read);
     // All mounts are confined to a private mount namespace. Nonrecursive bind excludes submounts.
     if(mount(NULL,"/",NULL,MS_REC|MS_PRIVATE,NULL)<0)die("private mount tree");
     if(mount(root,root,NULL,MS_BIND,NULL)<0)die("bind rootfs");
@@ -124,6 +134,14 @@ static void guest(const char *root,char **argv,const run_config *cfg){
     if(syscall(SYS_pivot_root,".",".")<0)die("pivot_root");
     if(umount2(".",MNT_DETACH)<0)die("detach old root");
     if(chdir("/")<0)die("chdir /");
+    if(cfg->tmp_mib){
+        struct stat st;
+        if(lstat("/tmp",&st)<0)die("guest /tmp mountpoint");
+        if(!S_ISDIR(st.st_mode)){errno=ENOTDIR;die("guest /tmp must be a directory");}
+        char options[100];
+        snprintf(options,sizeof(options),"size=%um,nr_inodes=4096,mode=1777",cfg->tmp_mib);
+        if(mount("tmpfs","/tmp","tmpfs",MS_NODEV|MS_NOSUID|MS_NOEXEC,options)<0)die("private tmpfs");
+    }
     if(syscall(SYS_close_range,3u,~0u,0u)<0)die("close inherited descriptors");
     limits(cfg);drop_privileges();seccomp_policy();
     char *const env[]={"PATH=/bin:/usr/bin","HOME=/","LANG=C",NULL};
@@ -131,7 +149,7 @@ static void guest(const char *root,char **argv,const run_config *cfg){
 }
 static void usage(const char *name){
     fprintf(stderr,"Usage: %s [--memory-mib N] [--cpu-seconds N] [--wall-seconds N] "
-        "[--file-mib N] [--fds N] /dedicated/rootfs /absolute/guest-program [args...]\n",name);
+        "[--file-mib N] [--fds N] [--tmp-mib 0..64] /dedicated/rootfs /absolute/guest-program [args...]\n",name);
 }
 static bool parse_uint(const char *s,unsigned min,unsigned max,unsigned *out){
     if(!*s)return false;
@@ -158,6 +176,7 @@ int main(int argc,char **argv){
         else if(!strcmp(option,"--wall-seconds")){field=&cfg.wall_seconds;max=86400;}
         else if(!strcmp(option,"--file-mib")){field=&cfg.file_mib;max=1024;}
         else if(!strcmp(option,"--fds")){field=&cfg.fds;min=3;max=1024;}
+        else if(!strcmp(option,"--tmp-mib")){field=&cfg.tmp_mib;min=0;max=64;}
         if(!field||arg>=argc||!parse_uint(argv[arg],min,max,field)){
             fprintf(stderr,"Invalid resource option: %s\n",option);usage(argv[0]);return 2;
         }
@@ -173,8 +192,11 @@ int main(int argc,char **argv){
     map_file("/proc/self/setgroups","deny");snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)gid);map_file("/proc/self/gid_map",map);
     if(unshare(CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWUTS|CLONE_NEWIPC)<0)die("guest namespaces");
     if(sethostname("novacloud-guest",15)<0)die("guest hostname");
+    int lifetime[2];
+    if(pipe2(lifetime,O_CLOEXEC|O_NONBLOCK)<0)die("supervisor pipe");
     pid_t child=fork();if(child<0)die("fork guest");
-    if(child==0)guest(root,&argv[arg+1],&cfg);
-    free(root);supervise(child,cfg.wall_seconds);
+    if(child==0)guest(root,&argv[arg+1],&cfg,lifetime[0],lifetime[1]);
+    close(lifetime[0]);
+    free(root);supervise(child,cfg.wall_seconds,lifetime[1]);
     return 125;
 }
