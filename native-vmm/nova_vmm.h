@@ -42,6 +42,8 @@ typedef struct {
     uint8_t cells[NOVA_TEXT_BYTES];
     uint8_t cursor_row, cursor_col;
 } nova_text_screen;
+// Original firmware presentation, separate from guest video RAM.
+void nova_console_boot_snapshot(nova_text_screen *screen);
 void nova_console_snapshot(const nova_vm *vm, nova_text_screen *screen);
 bool nova_console_key(nova_vm *vm, uint16_t bios_key);
 void nova_reset(nova_vm *vm);

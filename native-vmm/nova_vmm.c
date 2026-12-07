@@ -12,6 +12,23 @@ static void text_clear(nova_vm *v) {
     }
     v->cursor_row=0;v->cursor_col=0;
 }
+static void boot_line(nova_text_screen *screen,unsigned row,const char *line,uint8_t attr){
+    size_t len=strlen(line);
+    if(len>NOVA_TEXT_COLS||row>=NOVA_TEXT_ROWS)return;
+    size_t start=(row*NOVA_TEXT_COLS+(NOVA_TEXT_COLS-len)/2u)*2u;
+    for(size_t i=0;i<len;i++){screen->cells[start+i*2u]=(uint8_t)line[i];screen->cells[start+i*2u+1u]=attr;}
+}
+void nova_console_boot_snapshot(nova_text_screen *screen){
+    memset(screen,0,sizeof(*screen));
+    for(size_t i=0;i<NOVA_TEXT_BYTES;i+=2){screen->cells[i]=' ';screen->cells[i+1]=0x07;}
+    boot_line(screen,6,"        /\\        ",0x0b);
+    boot_line(screen,7,"       /  \\       ",0x0b);
+    boot_line(screen,8,"    __/ /\\ \\__    ",0x0b);
+    boot_line(screen,9,"   /___/  \\___\\   ",0x0b);
+    boot_line(screen,11,"N O V A C L O U D",0x0f);
+    boot_line(screen,13,"Original NovaCloud Virtual Firmware",0x07);
+    boot_line(screen,16,"Starting virtual machine...",0x08);
+}
 void nova_console_snapshot(const nova_vm *v,nova_text_screen *screen){
     memcpy(screen->cells,v->ram+NOVA_TEXT_ADDRESS,NOVA_TEXT_BYTES);
     screen->cursor_row=v->cursor_row;screen->cursor_col=v->cursor_col;

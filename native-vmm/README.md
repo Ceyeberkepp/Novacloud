@@ -54,3 +54,7 @@ Invalid and overlong commands are rejected. The controller must impose process, 
 ### Private writable virtual disks
 
 The engine now implements BIOS CHS and extended LBA writes to an explicitly opted-in, caller-owned private image (including EDD verify requests, which are inherently verified by the synchronous memory copy). All range and DMA checks occur before a transfer, with write protection enabled by default. Each modified sector is marked in a bounded per-VM bitmap. The host can inspect data and dirty sectors through the native API or run `nova-vmm --console-rw disk-image.bin` and use `disk-info`, `disk-dirty`, and `disk-sector <decimal LBA>`. Dirty bitmap bits are LSB-first within each byte, indexed by sector number. The worker reads the original file into private RAM and never writes it back implicitly. A supervising storage layer must persist changed sectors explicitly; data is lost at process exit otherwise. Existing read-only mode remains the default. No guest can supply a host path or access a host disk device through this interface.
+
+### NovaCloud firmware branding
+
+The original firmware exposes a NovaCloud-branded 80×25 startup frame through the local worker's `screen` command before the first guest instruction. The boot presentation is independent of guest RAM and does not replace or alter the guest operating system's own boot screen after execution begins. The browser asset is `public/novacloud-console-logo.svg`.

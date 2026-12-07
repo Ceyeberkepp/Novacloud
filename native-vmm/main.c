@@ -33,7 +33,9 @@ static int console_loop(nova_vm *vm){
         uint64_t value=0;
         if(!strcmp(line,"quit")){puts("OK quit");fflush(stdout);return 0;}
         if(!strcmp(line,"screen")){
-            nova_text_screen screen;nova_console_snapshot(vm,&screen);
+            nova_text_screen screen;
+            if(vm->instructions==0)nova_console_boot_snapshot(&screen);
+            else nova_console_snapshot(vm,&screen);
             printf("SCREEN %u %u ",(unsigned)screen.cursor_row,(unsigned)screen.cursor_col);
             hex_bytes(screen.cells,sizeof(screen.cells));putchar('\n');
         }else if(!strcmp(line,"drain")){

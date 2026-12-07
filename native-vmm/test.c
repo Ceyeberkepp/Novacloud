@@ -10,6 +10,11 @@ static void load(nova_vm *v,const uint8_t *code,size_t len){
 }
 int main(void){
     nova_vm *v=calloc(1,sizeof(*v));assert(v);
+    nova_text_screen firmware;
+    nova_console_boot_snapshot(&firmware);
+    const char *brand="N O V A C L O U D";
+    size_t brand_start=(11*NOVA_TEXT_COLS+(NOVA_TEXT_COLS-strlen(brand))/2)*2;
+    for(size_t i=0;i<strlen(brand);i++)assert(firmware.cells[brand_start+2*i]==(uint8_t)brand[i]);
     uint8_t invalid[512]={0};assert(!nova_load_boot_sector(v,invalid,512));
     const uint8_t boot[]={0xb0,'N',0xe6,0xe9,0xb0,'V',0xe6,0xe9,0xf4};
     load(v,boot,sizeof(boot));assert(nova_run(v,20)==NOVA_HALTED);
