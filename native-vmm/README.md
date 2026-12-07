@@ -36,3 +36,17 @@ The essential smoke test executes real guest bytes in two sectors, verifying sta
 ### Native console device
 
 The guest has an original 80×25 text display mapped to B800:0000 (two bytes per cell, glyph and color attribute). BIOS INT 10h implements mode 3 reset, cursor set/query, mode query and teletype, including wrapping and scrolling. A host adapter can copy the current cells and cursor through `nova_console_snapshot` and enqueue BIOS scan/ASCII words via `nova_console_key`. INT 16h reads or peeks at the bounded input queue; an empty blocking read returns `NOVA_WAIT_INPUT` with the guest IP restored so execution can safely resume. All operations use per-VM state; the host must serialize input/snapshot calls with execution. There are no host keyboard or display device accesses. This is the native text-console foundation, not yet a graphics adapter, remote console server, VNC protocol implementation or dynamic-resolution desktop.
+
+### Local console worker protocol
+
+Run `./native-vmm/nova-vmm --console disk-image.bin` to start a private local VM process controlled over stdin/stdout. The first line is `NOVA-CONSOLE 1`. Send one newline-terminated command at a time and consume one response before sending another:
+
+| Command | Response |
+|---|---|
+| `run 1000` | `STATE result instructions CS:IP fault` (result 0 halted, 1 budget, 2 unsupported, 3 I/O fault, 4 output full, 5 waiting for input) |
+| `key 0x1e41` | `OK key` or queue-full error (BIOS scan/ASCII word) |
+| `screen` | `SCREEN row col hex` (4000 bytes encoded as 8000 hex characters) |
+| `drain` | `OUTPUT count hex` (consume bounded guest output) |
+| `quit` | `OK quit` and process exit |
+
+Invalid and overlong commands are rejected. The controller must impose process, memory and time limits and own authenticated access; the worker does not listen on a network socket. It is a local transport for a future NovaCloud-branded graphics/remote console, not a remote desktop or VNC server.

@@ -3,16 +3,64 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <inttypes.h>
+#include <string.h>
 
+// Line-oriented control protocol for a local, parent-owned VM process.
+// Guest-controlled bytes are emitted only as hexadecimal, never as raw commands.
+static void hex_bytes(const uint8_t *bytes,size_t len){
+    for(size_t i=0;i<len;i++)printf("%02x",(unsigned)bytes[i]);
+}
+static bool number(const char *arg,unsigned base,uint64_t max,uint64_t *out){
+    if(!*arg||*arg<'0'||*arg>'9')return false;
+    char *end=NULL;errno=0;unsigned long long n=strtoull(arg,&end,(int)base);
+    if(errno||*end||n>max)return false;
+    *out=(uint64_t)n;return true;
+}
+static int console_loop(nova_vm *vm){
+    char line[128];puts("NOVA-CONSOLE 1");fflush(stdout);
+    for(;;){
+        size_t n=0;bool invalid=false;int ch;
+        while((ch=getchar())!=EOF&&ch!='\n'){
+            if(ch==0||n>=sizeof(line)-1)invalid=true;
+            else line[n++]=(char)ch;
+        }
+        if(ch==EOF){
+            if(n||invalid){puts("ERROR command-length");fflush(stdout);}
+            break;
+        }
+        if(invalid){puts("ERROR command-length");fflush(stdout);continue;}
+        line[n]=0;if(n&&line[n-1]=='\r')line[--n]=0;
+        uint64_t value=0;
+        if(!strcmp(line,"quit")){puts("OK quit");fflush(stdout);return 0;}
+        if(!strcmp(line,"screen")){
+            nova_text_screen screen;nova_console_snapshot(vm,&screen);
+            printf("SCREEN %u %u ",(unsigned)screen.cursor_row,(unsigned)screen.cursor_col);
+            hex_bytes(screen.cells,sizeof(screen.cells));putchar('\n');
+        }else if(!strcmp(line,"drain")){
+            printf("OUTPUT %zu ",vm->output_len);hex_bytes(vm->output,vm->output_len);
+            putchar('\n');vm->output_len=0;
+        }else if(!strncmp(line,"run ",4)&&number(line+4,10,10000000,&value)&&value){
+            enum nova_result result=nova_run(vm,value);
+            printf("STATE %d %" PRIu64 " %04x:%04x %02x\n",(int)result,vm->instructions,
+                (unsigned)vm->seg[NOVA_CS],(unsigned)vm->ip,(unsigned)vm->fault_opcode);
+        }else if(!strncmp(line,"key ",4)&&number(line+4,0,65535,&value)&&value){
+            puts(nova_console_key(vm,(uint16_t)value)?"OK key":"ERROR queue-full");
+        }else puts("ERROR command");
+        fflush(stdout);
+        if(ferror(stdout))return 2;
+    }
+    return ferror(stdin)?2:0;
+}
 int main(int argc,char **argv){
-    if(argc!=2 && argc!=3){fprintf(stderr,"Usage: %s disk-image.bin [instruction-budget]\n",argv[0]);return 2;}
+    bool console=argc==3&&!strcmp(argv[1],"--console");
+    if(argc!=2 && argc!=3){fprintf(stderr,"Usage: %s disk-image.bin [instruction-budget] | --console disk-image.bin\n",argv[0]);return 2;}
     uint64_t budget=100000;
-    if(argc==3){
+    if(argc==3&&!console){
         char *end=NULL;errno=0;unsigned long long value=strtoull(argv[2],&end,10);
         if(errno||end==argv[2]||*end||value==0||value>10000000){fputs("Budget must be 1..10000000\n",stderr);return 2;}
         budget=(uint64_t)value;
     }
-    FILE *input=fopen(argv[1],"rb");if(!input){perror("boot sector");return 2;}
+    FILE *input=fopen(argv[console?2:1],"rb");if(!input){perror("boot sector");return 2;}
     if(fseek(input,0,SEEK_END)!=0){perror("image seek");fclose(input);return 2;}
     long size=ftell(input);
     if(size<512 || size>NOVA_MAX_DISK_SIZE || size%512 || fseek(input,0,SEEK_SET)!=0){
@@ -26,6 +74,7 @@ int main(int argc,char **argv){
     if(failed||got!=len||extra!=EOF){fputs("Image changed or read failed\n",stderr);free(image);return 2;}
     nova_vm *vm=calloc(1,sizeof(*vm));if(!vm){perror("VM allocation");free(image);return 2;}
     if(!nova_load_disk_image(vm,image,len)){fputs("Invalid boot signature\n",stderr);free(image);free(vm);return 2;}
+    if(console){int status=console_loop(vm);free(vm);free(image);return status;}
     enum nova_result result=nova_run(vm,budget);
     for(size_t i=0;i<vm->output_len;i++){
         unsigned c=vm->output[i];if(c>=32&&c<=126)putchar((int)c);else printf("\\x%02x",c);
