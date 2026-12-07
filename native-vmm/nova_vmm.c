@@ -163,8 +163,42 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         uint16_t start=v->ip;
         uint8_t op=fetch8(v);v->instructions++;
         int override=-1;
-        // One segment override is supported; reject chained prefixes rather than spin.
-        if(op==0x26||op==0x2e||op==0x36||op==0x3e){override=(op>>3)&3;op=fetch8(v);}
+        // Bounded prefix decoding. Each repeated string element consumes budget.
+        uint8_t repeat=0;
+        unsigned prefixes=0;
+        while(op==0x26||op==0x2e||op==0x36||op==0x3e||op==0xf2||op==0xf3){
+            if(++prefixes>14)goto unsupported;
+            if(op==0xf2||op==0xf3)repeat=op;
+            else override=(op>>3)&3;
+            op=fetch8(v);
+        }
+        if(repeat && !(op>=0xa4&&op<=0xaf&&op!=0xa8&&op!=0xa9))goto unsupported;
+        if(op>=0xa4&&op<=0xaf&&op!=0xa8&&op!=0xa9){
+            if(repeat&&!v->regs[NOVA_CX])continue;
+            bool word=(op&1)!=0;
+            unsigned kind=op&0xfeu;
+            uint16_t ds=v->seg[override<0?NOVA_DS:(unsigned)override];
+            uint16_t es=v->seg[NOVA_ES];
+            operand src={.segment=ds,.offset=v->regs[NOVA_SI]};
+            operand dst={.segment=es,.offset=v->regs[NOVA_DI]};
+            operand acc={.reg=true,.index=NOVA_AX};
+            if(kind==0xa4)write_operand(v,dst,word,read_operand(v,src,word));
+            else if(kind==0xa6)(void)alu(v,read_operand(v,src,word),read_operand(v,dst,word),word?16:8,true);
+            else if(kind==0xaa)write_operand(v,dst,word,read_operand(v,acc,word));
+            else if(kind==0xac)write_operand(v,acc,word,read_operand(v,src,word));
+            else if(kind==0xae)(void)alu(v,read_operand(v,acc,word),read_operand(v,dst,word),word?16:8,true);
+            int delta=word?2:1;
+            if(v->flags&DF)delta=-delta;
+            if(kind==0xa4||kind==0xa6||kind==0xac)v->regs[NOVA_SI]=(uint16_t)(v->regs[NOVA_SI]+delta);
+            if(kind!=0xac)v->regs[NOVA_DI]=(uint16_t)(v->regs[NOVA_DI]+delta);
+            if(repeat){
+                v->regs[NOVA_CX]--;
+                bool compare=kind==0xa6||kind==0xae;
+                bool again=!compare||((v->flags&ZF)!=0)==(repeat==0xf3);
+                if(v->regs[NOVA_CX]&&again)v->ip=start;
+            }
+            continue;
+        }
         if(op>=0xb0&&op<=0xb7){set8(v,op-0xb0,fetch8(v));continue;}
         if(op>=0xb8&&op<=0xbf){v->regs[op-0xb8]=fetch16(v);continue;}
         if(op>=0x50&&op<=0x57){push(v,v->regs[op-0x50]);continue;}
@@ -219,15 +253,6 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             if(op&2)write_operand(v,mem,word,read_operand(v,acc,word));
             else write_operand(v,acc,word,read_operand(v,mem,word));
             break;
-        }
-        case 0xac: case 0xad: case 0xaa: case 0xab:{
-            bool word=(op&1)!=0,load=(op&4)!=0;
-            unsigned r=load?NOVA_SI:NOVA_DI;
-            operand mem={.segment=v->seg[load?(override<0?NOVA_DS:(unsigned)override):NOVA_ES],.offset=v->regs[r]};
-            operand acc={.reg=true,.index=NOVA_AX};
-            if(load)write_operand(v,acc,word,read_operand(v,mem,word));
-            else write_operand(v,mem,word,read_operand(v,acc,word));
-            int delta=word?2:1;v->regs[r]=(uint16_t)(v->regs[r]+((v->flags&DF)?-delta:delta));break;
         }
         case 0xfc:v->flags&=(uint16_t)~DF;break;
         case 0xfd:v->flags|=DF;break;

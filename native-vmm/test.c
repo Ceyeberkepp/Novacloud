@@ -35,6 +35,24 @@ int main(void){
     load(v,strings,sizeof(strings));nova_write8(v,0,0x8000,'A');nova_write8(v,0,0x8001,'B');
     assert(nova_run(v,30)==NOVA_HALTED&&nova_read8(v,0,0x8010)=='A'&&nova_read8(v,0,0x8011)=='B');
     assert(v->regs[NOVA_SI]==0x8002&&v->regs[NOVA_DI]==0x8012);
+    // REP MOVSB is resumable and cannot bypass the instruction budget.
+    const uint8_t repmov[]={0xf3,0xa4,0xf4};
+    load(v,repmov,sizeof(repmov));v->regs[NOVA_CX]=3;v->regs[NOVA_SI]=0x8000;v->regs[NOVA_DI]=0x8100;
+    memcpy(v->ram+0x8000,"ABC",3);
+    assert(nova_run(v,2)==NOVA_BUDGET&&v->regs[NOVA_CX]==1&&v->ip==NOVA_BOOT_ADDRESS);
+    assert(memcmp(v->ram+0x8100,"AB",2)==0&&v->ram[0x8102]==0);
+    assert(nova_run(v,2)==NOVA_HALTED&&memcmp(v->ram+0x8100,"ABC",3)==0);
+    load(v,repmov,sizeof(repmov));assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_SI]==0);
+    const uint8_t scan[]={0xf2,0xae,0xf4};
+    load(v,scan,sizeof(scan));v->regs[NOVA_AX]='B';v->regs[NOVA_CX]=3;v->regs[NOVA_DI]=0x8000;
+    memcpy(v->ram+0x8000,"ABC",3);
+    assert(nova_run(v,4)==NOVA_HALTED&&v->regs[NOVA_CX]==1&&v->regs[NOVA_DI]==0x8002&&(v->flags&64));
+    const uint8_t backwards[]={0xfd,0xf3,0xa5,0xf4};
+    load(v,backwards,sizeof(backwards));v->regs[NOVA_CX]=2;v->regs[NOVA_SI]=0x8002;v->regs[NOVA_DI]=0x8102;
+    memcpy(v->ram+0x8000,"ABCD",4);
+    assert(nova_run(v,4)==NOVA_HALTED&&memcmp(v->ram+0x8100,"ABCD",4)==0);
+    const uint8_t invalidrep[]={0xf3,0x90};
+    load(v,invalidrep,sizeof(invalidrep));assert(nova_run(v,1)==NOVA_UNSUPPORTED);
     const uint8_t incdec[]={0xb8,0xff,0xff,0x05,1,0,0x40,0x48,0xf4};
     load(v,incdec,sizeof(incdec));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x41)==0x41);
     const uint8_t badseg[]={0x8e,0xc8};load(v,badseg,sizeof(badseg));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->seg[NOVA_CS]==0&&v->ip==NOVA_BOOT_ADDRESS);
