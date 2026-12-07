@@ -61,8 +61,8 @@ int main(void){
     assert(v->ram[0x8000]==0x34&&v->ram[0x8001]==0x12&&!(v->flags&64));
     const uint8_t testbits[]={0xb8,0,0x80,0xa9,0,0x80,0xf4};
     load(v,testbits,sizeof(testbits));assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0x8000&&(v->flags&128)&&!(v->flags&64));
-    const uint8_t adcunsupported[]={0x83,0xd0,1};
-    load(v,adcunsupported,sizeof(adcunsupported));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->regs[NOVA_AX]==0);
+    const uint8_t adcimm[]={0x83,0xd0,1};
+    load(v,adcimm,sizeof(adcimm));assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==1);
     const uint8_t adc[]={0xf9,0xb8,0xff,0xff,0x15,0,0,0xf4};
     load(v,adc,sizeof(adc));assert(nova_run(v,5)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x51)==0x51);
     const uint8_t sbb[]={0xf9,0xb0,0,0x1c,0xff,0xf4};
