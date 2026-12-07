@@ -21,3 +21,7 @@ The input is exactly one 512-byte x86 boot sector with signature 55 AA. The load
 5. Optional hardware-assisted native engine using direct Intel VMX / AMD SVM on dedicated physical hosts with a NovaCloud-owned kernel/hypervisor. This is a separate privileged development effort; ordinary Linux userspace in a LightNAS container cannot directly execute those privileged instructions. Do not add QEMU/KVM as dependencies.
 
 The legacy local-lab QEMU agent is not the original engine and is not installed by default. Never erase pre-existing VM disks or modify the host network during migration.
+
+### Real-mode instruction expansion
+
+The original decoder now implements 16-bit ModR/M effective addresses (including BP/SS selection and signed displacement), segment register moves and a single segment override, direct memory loads/stores, LEA, register/memory arithmetic and XOR, INC/DEC preserving carry, LODS/STOS, direction flags and LOOP. Tests cover actual guest instructions and address isolation. This is still a limited real-mode prototype; no BIOS interrupts, protected mode, long mode, paging or operating-system boot yet.

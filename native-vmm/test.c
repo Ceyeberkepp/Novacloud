@@ -22,8 +22,24 @@ int main(void){
     const uint8_t bad[]={0x0f,0x01};load(v,bad,sizeof(bad));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
     const uint8_t io[]={0xb0,1,0xe6,0x80};load(v,io,sizeof(io));assert(nova_run(v,8)==NOVA_IO_FAULT&&v->output_len==0);
     const uint8_t call[]={0xe8,1,0,0xf4,0xb8,0x34,0x12,0xc3};load(v,call,sizeof(call));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0x1234&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
+    // DS:BX+SI, SS:BP+disp8, direct absolute addresses, segment override.
+    const uint8_t mem[]={0xb8,0x00,0x10,0x8e,0xd8,0xb8,0x00,0x20,0x8e,0xd0,
+      0xbb,0x10,0x00,0xbe,0x02,0x00,0xbd,0x20,0x00,0xb8,0x34,0x12,0x89,0x00,
+      0xc7,0x46,0xfe,0x78,0x56,0x8b,0x46,0xfe,0x3e,0x89,0x46,0xfe,
+      0x8d,0x48,0xfe,0xa3,0x40,0x00,0x31,0xc0,0xa1,0x40,0x00,0xf4};
+    load(v,mem,sizeof(mem));assert(nova_run(v,40)==NOVA_HALTED);
+    assert(v->regs[NOVA_AX]==0x5678&&v->regs[NOVA_CX]==0x10);
+    assert(nova_read8(v,0x1000,0x12)==0x34&&nova_read8(v,0x1000,0x13)==0x12);
+    assert(nova_read8(v,0x2000,0x1e)==0x78&&nova_read8(v,0x1000,0x1e)==0x78);
+    const uint8_t strings[]={0xbe,0x00,0x80,0xbf,0x10,0x80,0xb9,2,0,0xfc,0xac,0xaa,0xe2,0xfc,0xf4};
+    load(v,strings,sizeof(strings));nova_write8(v,0,0x8000,'A');nova_write8(v,0,0x8001,'B');
+    assert(nova_run(v,30)==NOVA_HALTED&&nova_read8(v,0,0x8010)=='A'&&nova_read8(v,0,0x8011)=='B');
+    assert(v->regs[NOVA_SI]==0x8002&&v->regs[NOVA_DI]==0x8012);
+    const uint8_t incdec[]={0xb8,0xff,0xff,0x05,1,0,0x40,0x48,0xf4};
+    load(v,incdec,sizeof(incdec));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x41)==0x41);
+    const uint8_t badseg[]={0x8e,0xc8};load(v,badseg,sizeof(badseg));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->seg[NOVA_CS]==0&&v->ip==NOVA_BOOT_ADDRESS);
     nova_write8(v,0xffff,0x10,0x42);assert(nova_read8(v,0,0)==0x42);
     nova_vm *other=calloc(1,sizeof(*other));assert(other);nova_reset(other);assert(nova_read8(other,0,0)==0);
-    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap and VM isolation.");
+    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides and string operations.");
     return 0;
 }
