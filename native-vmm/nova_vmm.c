@@ -286,7 +286,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         if(op>=0xb8&&op<=0xbf){v->regs[op-0xb8]=fetch16(v);continue;}
         if(op>=0x50&&op<=0x57){push(v,v->regs[op-0x50]);continue;}
         if(op>=0x58&&op<=0x5f){v->regs[op-0x58]=pop(v);continue;}
-        if((op>=0x88&&op<=0x8b)||(op<=0x03)||(op>=0x10&&op<=0x13)||(op>=0x18&&op<=0x1b)||(op>=0x28&&op<=0x2b)||(op>=0x30&&op<=0x33)||(op>=0x38&&op<=0x3b)){
+        if((op>=0x88&&op<=0x8b)||(op<=0x03)||(op>=0x08&&op<=0x0b)||(op>=0x20&&op<=0x23)||(op>=0x10&&op<=0x13)||(op>=0x18&&op<=0x1b)||(op>=0x28&&op<=0x2b)||(op>=0x30&&op<=0x33)||(op>=0x38&&op<=0x3b)){
             uint8_t m=fetch8(v);bool word=(op&1)!=0, to_reg=(op&2)!=0;
             operand rm=decode_rm(v,m,override), reg={.reg=true,.index=(m>>3)&7u};
             operand dst=to_reg?reg:rm,src=to_reg?rm:reg;
@@ -294,7 +294,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             uint8_t group=op&0xfcu;
             if(group==0x88)write_operand(v,dst,word,x);
             else if(group==0x10||group==0x18)write_operand(v,dst,word,alu_carry(v,y,x,word?16:8,group==0x18,(v->flags&CF)!=0));
-            else if(group==0x30)write_operand(v,dst,word,logic_flags(v,(uint16_t)(y^x),word));
+            else if(group==0x08||group==0x20||group==0x30)write_operand(v,dst,word,logic_flags(v,(uint16_t)(group==0x08?(y|x):group==0x20?(y&x):(y^x)),word));
             else {uint16_t r=alu(v,y,x,word?16:8,group!=0x00);if(group!=0x38)write_operand(v,dst,word,r);}
             continue;
         }
@@ -515,6 +515,13 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xfc:v->flags&=(uint16_t)~DF;break;
         case 0xfd:v->flags|=DF;break;
         case 0xe2:{int8_t d=(int8_t)fetch8(v);v->regs[NOVA_CX]--;if(v->regs[NOVA_CX])v->ip=(uint16_t)(v->ip+d);break;}
+        case 0x0c:case 0x0d:case 0x24:case 0x25:case 0x34:case 0x35:{
+            bool word=(op&1)!=0;
+            operand acc={.reg=true,.index=NOVA_AX};
+            uint16_t x=word?fetch16(v):fetch8(v),y=read_operand(v,acc,word);
+            unsigned group=op&0xfcu;
+            write_operand(v,acc,word,logic_flags(v,(uint16_t)(group==0x0c?(y|x):group==0x24?(y&x):(y^x)),word));break;
+        }
         case 0x90: break;
         case 0xf4: v->halted=true;return NOVA_HALTED;
         case 0x04: set8(v,0,(uint8_t)alu(v,get8(v,0),fetch8(v),8,false));break;
