@@ -107,6 +107,14 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&memcmp(v->ram+0x9000,stage2,sizeof(stage2))==0);
     v->ram[0x60f]=0x80;v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4200;v->ram[0x9000]=0x77;
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x9000]==0x77&&v->ram[0x602]==0);
+    // Guest-installed interrupt vector and IRET restore flags, CS and stack.
+    const uint8_t interrupt[]={0xfb,0xf9,0xcd,0x60,0xf4};
+    load(v,interrupt,sizeof(interrupt));
+    v->ram[0x180]=0x00;v->ram[0x181]=0x80;
+    const uint8_t handler[]={0xb8,0x34,0x12,0xf8,0xcf};
+    memcpy(v->ram+0x8000,handler,sizeof(handler));
+    assert(nova_run(v,3)==NOVA_BUDGET&&v->ip==0x8000&&!(v->flags&512)&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS-6);
+    assert(nova_run(v,4)==NOVA_HALTED&&v->regs[NOVA_AX]==0x1234&&(v->flags&513)==513&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
     const uint8_t unknown_irq[]={0xcd,0x21};
     load(v,unknown_irq,sizeof(unknown_irq));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
     nova_write8(v,0xffff,0x10,0x42);assert(nova_read8(v,0,0)==0x42);

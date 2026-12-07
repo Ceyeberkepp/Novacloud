@@ -233,7 +233,25 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0x9c:push(v,v->flags);break;
         case 0x9d:v->flags=(uint16_t)(pop(v)|2u);break;
         case 0xea:{uint16_t target=fetch16(v),seg=fetch16(v);v->ip=target;v->seg[NOVA_CS]=seg;break;}
-        case 0xcd:{uint8_t irq=fetch8(v);enum nova_result r=bios(v,irq);if(r==NOVA_UNSUPPORTED)goto unsupported;if(r!=NOVA_BUDGET){v->ip=start;return r;}break;}
+        case 0xcf:{
+            v->ip=pop(v);v->seg[NOVA_CS]=pop(v);v->flags=(uint16_t)(pop(v)|2u);break;
+        }
+        case 0xcc:case 0xce:{
+            if(op==0xce&&!(v->flags&OF))break;
+            uint16_t vector=(uint16_t)((op==0xcc?3u:4u)*4u);
+            uint16_t target=read16(v,0,vector),seg=read16(v,0,(uint16_t)(vector+2));
+            if(!target&&!seg)goto unsupported;
+            push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,v->ip);
+            v->flags&=(uint16_t)~(IF|0x100u);v->seg[NOVA_CS]=seg;v->ip=target;break;
+        }
+        case 0xcd:{uint8_t irq=fetch8(v);
+            uint16_t vector=(uint16_t)(irq*4u);
+            uint16_t target=read16(v,0,vector),seg=read16(v,0,(uint16_t)(vector+2));
+            if(target||seg){
+                push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,v->ip);
+                v->flags&=(uint16_t)~(IF|0x100u);v->seg[NOVA_CS]=seg;v->ip=target;break;
+            }
+            enum nova_result r=bios(v,irq);if(r==NOVA_UNSUPPORTED)goto unsupported;if(r!=NOVA_BUDGET){v->ip=start;return r;}break;}
 
         // Immediate arithmetic group: byte, word, and sign-extended byte.
         case 0x80: case 0x81: case 0x83:{
