@@ -214,6 +214,28 @@ int main(void){
     load(v,blocked,sizeof(blocked));v->output_len=NOVA_OUTPUT_SIZE;
     assert(nova_run(v,2)==NOVA_OUTPUT_FULL&&v->ip==NOVA_BOOT_ADDRESS+3);
     nova_console_snapshot(v,&screen);assert(screen.cells[0]==' '&&screen.cursor_col==0);
+    // Rotate operations preserve arithmetic flags other than CF and defined OF.
+    const uint8_t rol[]={0xd0,0xc0,0xf4};
+    load(v,rol,sizeof(rol));v->regs[NOVA_AX]=0x1281;v->flags=0x46;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0x1203&&v->flags==0x847);
+    const uint8_t ror[]={0xd1,0xc8,0xf4};
+    load(v,ror,sizeof(ror));v->regs[NOVA_AX]=1;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0x8000&&(v->flags&0x801)==0x801);
+    const uint8_t rcl[]={0xd0,0xd0,0xf4};
+    load(v,rcl,sizeof(rcl));v->regs[NOVA_AX]=0x80;v->flags=3;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==1&&(v->flags&0x801)==0x801);
+    const uint8_t rcr[]={0xd0,0x1e,0,0x80,0xf4};
+    load(v,rcr,sizeof(rcr));v->flags=3;v->ram[0x8000]=2;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->ram[0x8000]==0x81&&(v->flags&0x801)==0x800);
+    const uint8_t fullrol[]={0xc0,0xc0,8,0xf4};
+    load(v,fullrol,sizeof(fullrol));v->regs[NOVA_AX]=1;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==1&&(v->flags&1));
+    const uint8_t fullrcl[]={0xc0,0xd0,9,0xf4};
+    load(v,fullrcl,sizeof(fullrcl));v->regs[NOVA_AX]=0x81;v->flags=0x847;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0x81&&v->flags==0x847);
+    const uint8_t zeroror[]={0xd2,0xc8,0xf4};
+    load(v,zeroror,sizeof(zeroror));v->regs[NOVA_AX]=0x81;v->regs[NOVA_CX]=32;v->flags=0x846;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0x81&&v->flags==0x846);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
     return 0;
 }
