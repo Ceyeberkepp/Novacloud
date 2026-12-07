@@ -13,6 +13,8 @@
 #define NOVA_TEXT_ADDRESS 0xb8000u
 #define NOVA_KEY_CAPACITY 32u
 #define NOVA_MAX_DISK_SIZE (16u * 1024u * 1024u)
+#define NOVA_DISK_SECTOR_SIZE 512u
+#define NOVA_DISK_DIRTY_BYTES (NOVA_MAX_DISK_SIZE / NOVA_DISK_SECTOR_SIZE / 8u)
 enum nova_reg { NOVA_AX, NOVA_CX, NOVA_DX, NOVA_BX, NOVA_SP, NOVA_BP, NOVA_SI, NOVA_DI };
 enum nova_segment { NOVA_ES, NOVA_CS, NOVA_SS, NOVA_DS };
 enum nova_result { NOVA_HALTED, NOVA_BUDGET, NOVA_UNSUPPORTED, NOVA_IO_FAULT, NOVA_OUTPUT_FULL, NOVA_WAIT_INPUT };
@@ -27,9 +29,12 @@ typedef struct {
     uint8_t cursor_row, cursor_col;
     uint16_t keys[NOVA_KEY_CAPACITY];
     size_t key_head, key_count;
-    // Borrowed immutable image; caller keeps it alive until the VM is reset.
+    // Borrowed image; caller must keep separate storage alive until reset.
+    // Writable mode requires private, exclusively owned memory. Never a host device.
     const uint8_t *disk;
     size_t disk_len;
+    uint8_t *disk_writable;
+    uint8_t disk_dirty[NOVA_DISK_DIRTY_BYTES];
 } nova_vm;
 
 // Host-side console API; serialize calls with nova_run. Cells alternate glyph/attribute.
@@ -42,6 +47,10 @@ bool nova_console_key(nova_vm *vm, uint16_t bios_key);
 void nova_reset(nova_vm *vm);
 bool nova_load_boot_sector(nova_vm *vm, const uint8_t *sector, size_t len);
 bool nova_load_disk_image(nova_vm *vm, const uint8_t *image, size_t len);
+// Explicit opt-in; guest writes update only this caller-owned private image.
+bool nova_load_writable_disk_image(nova_vm *vm, uint8_t *image, size_t len);
+bool nova_disk_sector_dirty(const nova_vm *vm, size_t lba);
+bool nova_disk_read_sector(const nova_vm *vm, size_t lba, uint8_t out[NOVA_DISK_SECTOR_SIZE]);
 enum nova_result nova_run(nova_vm *vm, uint64_t budget);
 uint8_t nova_read8(const nova_vm *vm, uint16_t segment, uint16_t offset);
 void nova_write8(nova_vm *vm, uint16_t segment, uint16_t offset, uint8_t value);

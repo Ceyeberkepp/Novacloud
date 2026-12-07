@@ -107,6 +107,32 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&memcmp(v->ram+0x9000,stage2,sizeof(stage2))==0);
     v->ram[0x60f]=0x80;v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4200;v->ram[0x9000]=0x77;
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x9000]==0x77&&v->ram[0x602]==0);
+    // Writable private image: CHS and EDD writes are bounded and visible to reads.
+    uint8_t writable[1536]={0}, diskout[512];
+    writable[0]=0xcd;writable[1]=0x13;writable[510]=0x55;writable[511]=0xaa;
+    assert(nova_load_writable_disk_image(v,writable,sizeof(writable)));
+    memset(v->ram+0x8000,0x5a,512);
+    v->regs[NOVA_AX]=0x0301;v->regs[NOVA_CX]=2;v->regs[NOVA_BX]=0x8000;
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1));
+    assert(nova_disk_sector_dirty(v,1)&&!nova_disk_sector_dirty(v,0)&&!nova_disk_sector_dirty(v,2));
+    assert(nova_disk_read_sector(v,1,diskout)&&memcmp(diskout,v->ram+0x8000,512)==0);
+    assert(!nova_disk_read_sector(v,3,diskout));
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0201;v->regs[NOVA_BX]=0x8400;
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&memcmp(v->ram+0x8000,v->ram+0x8400,512)==0);
+    memcpy(v->ram+0x600,dap,sizeof(dap));v->ram[0x608]=2;
+    memset(v->ram+0x9000,0xa5,512);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4301;v->regs[NOVA_SI]=0x600;
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&nova_disk_sector_dirty(v,2));
+    assert(nova_disk_read_sector(v,2,diskout)&&memcmp(diskout,v->ram+0x9000,512)==0);
+    // A multi-sector write outside capacity changes no bytes or dirty bits.
+    v->ram[0x602]=2;memset(v->ram+0x9000,0x33,1024);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4300;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x602]==0);
+    assert(nova_disk_read_sector(v,2,diskout)&&diskout[0]==0xa5&&diskout[511]==0xa5);
+    assert(!nova_disk_sector_dirty(v,3));
+    assert(nova_load_disk_image(v,writable,sizeof(writable))&&!nova_disk_sector_dirty(v,1));
+    v->regs[NOVA_AX]=0x0301;v->regs[NOVA_CX]=2;v->regs[NOVA_BX]=0x8000;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->regs[NOVA_AX]==0x0300&&writable[512]==0x5a);
     // Guest-installed interrupt vector and IRET restore flags, CS and stack.
     const uint8_t interrupt[]={0xfb,0xf9,0xcd,0x60,0xf4};
     load(v,interrupt,sizeof(interrupt));
@@ -289,6 +315,6 @@ int main(void){
     assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0x5678&&v->regs[NOVA_BX]==0x5678&&v->seg[NOVA_ES]==0x1234&&v->seg[NOVA_DS]==0x1234);
     const uint8_t badfarload[]={0xc4,0xc0};
     load(v,badfarload,sizeof(badfarload));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS&&v->seg[NOVA_ES]==0);
-    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
+    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
     return 0;
 }

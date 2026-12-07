@@ -10,7 +10,7 @@ make -C native-vmm test
 ./native-vmm/nova-vmm disk-image.bin 100000
 ```
 
-The input is a read-only raw disk image, 512 bytes through 16 MiB, sector aligned, with signature 55 AA in the first sector. The loader places the first sector at 0000:7C00 and initializes DL to 80h. A minimal synthetic BIOS exposes disk reads and teletype output, not a full PC firmware. Tests exercise register operations, arithmetic flags, conditional branches, call/return, 20-bit segmented memory, memory isolation, bounded execution, invalid opcodes and restricted I/O. Guest debug output uses synthetic port E9; BIOS video and keyboard use private virtual device state; no guest instruction performs host I/O. This is a CPU interpreter prototype, not a general-purpose VM manager or a security-certified sandbox. No Linux or Windows boot is claimed.
+The input is a raw disk image (read-only by default), 512 bytes through 16 MiB, sector aligned, with signature 55 AA in the first sector. The loader places the first sector at 0000:7C00 and initializes DL to 80h. A minimal synthetic BIOS exposes disk reads and teletype output, not a full PC firmware. Tests exercise register operations, arithmetic flags, conditional branches, call/return, 20-bit segmented memory, memory isolation, bounded execution, invalid opcodes and restricted I/O. Guest debug output uses synthetic port E9; BIOS video and keyboard use private virtual device state; no guest instruction performs host I/O. This is a CPU interpreter prototype, not a general-purpose VM manager or a security-certified sandbox. No Linux or Windows boot is claimed.
 
 ## Architecture and next milestones
 
@@ -29,9 +29,9 @@ The original decoder now implements 16-bit ModR/M effective addresses (including
 
 ### Original virtual disk and boot services
 
-The interpreter can load a second-stage bootloader via synthetic BIOS INT 13h CHS reads and extended LBA reads (EDD detection and 16-byte address packets). The image is caller-owned and immutable; the CLI loads a bounded raw image into memory. Guest reads are validated for drive, count, image bounds, segment and DMA boundaries before copying. Unsupported disk operations return carry set, including all writes. INT 10h teletype captures bounded output without accessing host devices. The CPU now supports all short conditional branches, far immediate jumps, carry/interrupt flag operations and PUSHF/POPF. Interrupt flags are stored but asynchronous interrupts are not delivered yet.
+The interpreter can load a second-stage bootloader via synthetic BIOS INT 13h CHS reads and extended LBA reads (EDD detection and 16-byte address packets). The default image is caller-owned and immutable; the CLI loads a bounded raw image into memory. Guest reads are validated for drive, count, image bounds, segment and DMA boundaries before copying. Unsupported disk operations return carry set; writes require explicit writable mode. INT 10h teletype captures bounded output without accessing host devices. The CPU now supports all short conditional branches, far immediate jumps, carry/interrupt flag operations and PUSHF/POPF. Interrupt flags are stored but asynchronous interrupts are not delivered yet.
 
-The essential smoke test executes real guest bytes in two sectors, verifying stage 1 loads stage 2 and stage 2 emits text. It also checks EDD addressing and rejected invalid disk accesses. This is not yet general BIOS/UEFI, ISO boot, persistent virtual storage, Linux or Windows support.
+The essential smoke test executes real guest bytes in two sectors, verifying stage 1 loads stage 2 and stage 2 emits text. It also checks EDD addressing and rejected invalid disk accesses. This is not yet general BIOS/UEFI, ISO boot, durable on-disk persistence, Linux or Windows support.
 
 ### Native console device
 
@@ -50,3 +50,7 @@ Run `./native-vmm/nova-vmm --console disk-image.bin` to start a private local VM
 | `quit` | `OK quit` and process exit |
 
 Invalid and overlong commands are rejected. The controller must impose process, memory and time limits and own authenticated access; the worker does not listen on a network socket. It is a local transport for a future NovaCloud-branded graphics/remote console, not a remote desktop or VNC server.
+
+### Private writable virtual disks
+
+The engine now implements BIOS CHS and extended LBA writes to an explicitly opted-in, caller-owned private image (including EDD verify requests, which are inherently verified by the synchronous memory copy). All range and DMA checks occur before a transfer, with write protection enabled by default. Each modified sector is marked in a bounded per-VM bitmap. The host can inspect data and dirty sectors through the native API or run `nova-vmm --console-rw disk-image.bin` and use `disk-info`, `disk-dirty`, and `disk-sector <decimal LBA>`. Dirty bitmap bits are LSB-first within each byte, indexed by sector number. The worker reads the original file into private RAM and never writes it back implicitly. A supervising storage layer must persist changed sectors explicitly; data is lost at process exit otherwise. Existing read-only mode remains the default. No guest can supply a host path or access a host disk device through this interface.

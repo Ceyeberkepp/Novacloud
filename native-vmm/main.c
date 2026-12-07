@@ -39,6 +39,15 @@ static int console_loop(nova_vm *vm){
         }else if(!strcmp(line,"drain")){
             printf("OUTPUT %zu ",vm->output_len);hex_bytes(vm->output,vm->output_len);
             putchar('\n');vm->output_len=0;
+        }else if(!strcmp(line,"disk-info")){
+            printf("DISK %zu %s\n",vm->disk_len/NOVA_DISK_SECTOR_SIZE,vm->disk_writable?"rw":"ro");
+        }else if(!strcmp(line,"disk-dirty")){
+            size_t sectors=vm->disk_len/NOVA_DISK_SECTOR_SIZE;
+            printf("DIRTY %zu ",sectors);hex_bytes(vm->disk_dirty,(sectors+7u)/8u);putchar('\n');
+        }else if(!strncmp(line,"disk-sector ",12)&&number(line+12,10,NOVA_MAX_DISK_SIZE/NOVA_DISK_SECTOR_SIZE-1u,&value)){
+            uint8_t sector[NOVA_DISK_SECTOR_SIZE];
+            if(!nova_disk_read_sector(vm,(size_t)value,sector))puts("ERROR disk-range");
+            else {printf("SECTOR %" PRIu64 " ",value);hex_bytes(sector,sizeof(sector));putchar('\n');}
         }else if(!strncmp(line,"run ",4)&&number(line+4,10,10000000,&value)&&value){
             enum nova_result result=nova_run(vm,value);
             printf("STATE %d %" PRIu64 " %04x:%04x %02x\n",(int)result,vm->instructions,
@@ -52,8 +61,9 @@ static int console_loop(nova_vm *vm){
     return ferror(stdin)?2:0;
 }
 int main(int argc,char **argv){
-    bool console=argc==3&&!strcmp(argv[1],"--console");
-    if(argc!=2 && argc!=3){fprintf(stderr,"Usage: %s disk-image.bin [instruction-budget] | --console disk-image.bin\n",argv[0]);return 2;}
+    bool writable=argc==3&&!strcmp(argv[1],"--console-rw");
+    bool console=writable||(argc==3&&!strcmp(argv[1],"--console"));
+    if(argc!=2 && argc!=3){fprintf(stderr,"Usage: %s disk-image.bin [instruction-budget] | --console[-rw] disk-image.bin\n",argv[0]);return 2;}
     uint64_t budget=100000;
     if(argc==3&&!console){
         char *end=NULL;errno=0;unsigned long long value=strtoull(argv[2],&end,10);
@@ -73,7 +83,7 @@ int main(int argc,char **argv){
     bool failed=ferror(input)!=0;fclose(input);
     if(failed||got!=len||extra!=EOF){fputs("Image changed or read failed\n",stderr);free(image);return 2;}
     nova_vm *vm=calloc(1,sizeof(*vm));if(!vm){perror("VM allocation");free(image);return 2;}
-    if(!nova_load_disk_image(vm,image,len)){fputs("Invalid boot signature\n",stderr);free(image);free(vm);return 2;}
+    if(!(writable?nova_load_writable_disk_image(vm,image,len):nova_load_disk_image(vm,image,len))){fputs("Invalid boot signature\n",stderr);free(image);free(vm);return 2;}
     if(console){int status=console_loop(vm);free(vm);free(image);return status;}
     enum nova_result result=nova_run(vm,budget);
     for(size_t i=0;i<vm->output_len;i++){

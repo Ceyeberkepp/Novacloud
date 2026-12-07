@@ -33,6 +33,18 @@ bool nova_load_disk_image(nova_vm *v,const uint8_t *image,size_t len) {
        !nova_load_boot_sector(v,image,512)) return false;
     v->disk=image;v->disk_len=len;v->regs[NOVA_DX]=0x80;return true;
 }
+bool nova_load_writable_disk_image(nova_vm *v,uint8_t *image,size_t len){
+    if(!nova_load_disk_image(v,image,len))return false;
+    v->disk_writable=image;return true;
+}
+bool nova_disk_sector_dirty(const nova_vm *v,size_t lba){
+    return lba<v->disk_len/NOVA_DISK_SECTOR_SIZE &&
+        (v->disk_dirty[lba/8u]&(1u<<(lba%8u)))!=0;
+}
+bool nova_disk_read_sector(const nova_vm *v,size_t lba,uint8_t out[NOVA_DISK_SECTOR_SIZE]){
+    if(!out||!v->disk||lba>=v->disk_len/NOVA_DISK_SECTOR_SIZE)return false;
+    memcpy(out,v->disk+lba*NOVA_DISK_SECTOR_SIZE,NOVA_DISK_SECTOR_SIZE);return true;
+}
 static uint8_t fetch8(nova_vm *v) { uint8_t b=nova_read8(v,v->seg[NOVA_CS],v->ip); v->ip=(uint16_t)(v->ip+1); return b; }
 static uint16_t fetch16(nova_vm *v) { uint16_t lo=fetch8(v); return (uint16_t)(lo|((uint16_t)fetch8(v)<<8)); }
 static uint8_t get8(const nova_vm *v,unsigned r) { return r<4?(uint8_t)v->regs[r]:(uint8_t)(v->regs[r-4]>>8); }
@@ -185,14 +197,19 @@ static void disk_status(nova_vm *v,uint8_t status) {
     set8(v,4,status);
     if(status)v->flags|=CF;else v->flags&=(uint16_t)~CF;
 }
-static bool disk_copy(nova_vm *v,uint64_t lba,unsigned count,uint16_t seg,uint16_t off) {
-    if(!v->disk || !count || count>127 || lba>=v->disk_len/512 ||
+static bool disk_transfer(nova_vm *v,uint64_t lba,unsigned count,uint16_t seg,uint16_t off,bool write) {
+    if(!v->disk || (write&&!v->disk_writable) || !count || count>127 || lba>=v->disk_len/512 ||
        count>v->disk_len/512-lba || (uint32_t)off+count*512u>65536u)
         return false;
     size_t start=physical(seg,off), bytes=count*512u;
     // Reject physical wrap and DMA crossing a 64KiB physical boundary.
     if(bytes>NOVA_RAM_SIZE-start || (start&0xffffu)+bytes>65536u)return false;
-    memcpy(v->ram+start,v->disk+(size_t)lba*512u,bytes);return true;
+    if(write){
+        memcpy(v->disk_writable+(size_t)lba*512u,v->ram+start,bytes);
+        for(size_t i=(size_t)lba;i<(size_t)lba+count;i++)
+            v->disk_dirty[i/8u]|=(uint8_t)(1u<<(i%8u));
+    }else memcpy(v->ram+start,v->disk+(size_t)lba*512u,bytes);
+    return true;
 }
 static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x10)return video_bios(v);
@@ -201,12 +218,14 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     uint8_t fn=get8(v,4);
     if(!v->disk || get8(v,2)!=0x80){set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;}
     if(fn==0){set8(v,0,0);disk_status(v,0);return NOVA_BUDGET;}
-    if(fn==2){
+    if(fn==2||fn==3){
+        bool write=fn==3;
+        if(write&&!v->disk_writable){set8(v,0,0);disk_status(v,3);return NOVA_BUDGET;}
         unsigned count=get8(v,0), cl=get8(v,1), ch=get8(v,5), head=get8(v,6);
         unsigned cyl=ch|((cl&0xc0u)<<2), sector=cl&63u;
         uint64_t lba=((uint64_t)cyl*16u+head)*63u+sector-1u;
         bool valid=sector>0 && head<16 && count<=64u-sector &&
-          disk_copy(v,lba,count,v->seg[NOVA_ES],v->regs[NOVA_BX]);
+          disk_transfer(v,lba,count,v->seg[NOVA_ES],v->regs[NOVA_BX],write);
         set8(v,0,valid?(uint8_t)count:0);disk_status(v,valid?0:4);return NOVA_BUDGET;
     }
     if(fn==8){
@@ -217,7 +236,8 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(fn==0x41 && v->regs[NOVA_BX]==0x55aa){
         v->regs[NOVA_BX]=0xaa55;v->regs[NOVA_CX]=1;disk_status(v,0);set8(v,4,0x30);return NOVA_BUDGET;
     }
-    if(fn==0x42){
+    if(fn==0x42||fn==0x43){
+        bool write=fn==0x43;
         uint16_t seg=v->seg[NOVA_DS], off=v->regs[NOVA_SI];
         if(off>0xfff0u || nova_read8(v,seg,off)!=16 || nova_read8(v,seg,(uint16_t)(off+1))!=0){
             disk_status(v,1);return NOVA_BUDGET;
@@ -225,9 +245,12 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         unsigned count=read16(v,seg,(uint16_t)(off+2));
         uint16_t dst=read16(v,seg,(uint16_t)(off+4)), ds=read16(v,seg,(uint16_t)(off+6));
         uint64_t lba=0;for(unsigned i=0;i<8;i++)lba|=(uint64_t)nova_read8(v,seg,(uint16_t)(off+8+i))<<(8*i);
-        bool valid=disk_copy(v,lba,count,ds,dst);
-        if(!valid)write16(v,seg,(uint16_t)(off+2),0);
-        disk_status(v,valid?0:4);return NOVA_BUDGET;
+        uint8_t status=0;
+        if(write&&!v->disk_writable)status=3;
+        else if(write&&(get8(v,0)&~1u))status=1;
+        else if(!disk_transfer(v,lba,count,ds,dst,write))status=4;
+        if(status)write16(v,seg,(uint16_t)(off+2),0);
+        disk_status(v,status);return NOVA_BUDGET;
     }
     set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;
 }
