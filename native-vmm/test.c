@@ -122,6 +122,19 @@ int main(void){
     load(v,segstack,sizeof(segstack));
     assert(nova_run(v,8)==NOVA_HALTED&&v->seg[NOVA_DS]==0x1234&&v->seg[NOVA_ES]==0x1234);
     assert(v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
+    const uint8_t indirect[]={0xb8,0x08,0x7c,0xff,0xd0,0xf4,0x90,0x90,0xbb,0x34,0x12,0xc3};
+    load(v,indirect,sizeof(indirect));
+    assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_BX]==0x1234&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
+    const uint8_t farind[]={0xff,0x1e,0x00,0x80,0xf4};
+    load(v,farind,sizeof(farind));
+    v->ram[0x8000]=0x00;v->ram[0x8001]=0x01;v->ram[0x8002]=0x00;v->ram[0x8003]=0x09;
+    v->ram[0x9100]=0xcb;
+    assert(nova_run(v,5)==NOVA_HALTED&&v->seg[NOVA_CS]==0&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
+    const uint8_t stackmem[]={0xff,0x36,0x00,0x80,0x8f,0x06,0x02,0x80,0xf4};
+    load(v,stackmem,sizeof(stackmem));v->ram[0x8000]=0x78;v->ram[0x8001]=0x56;
+    assert(nova_run(v,5)==NOVA_HALTED&&v->ram[0x8002]==0x78&&v->ram[0x8003]==0x56);
+    const uint8_t invalidfar[]={0xff,0xd8};
+    load(v,invalidfar,sizeof(invalidfar));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges and BIOS teletype.");
     return 0;
 }

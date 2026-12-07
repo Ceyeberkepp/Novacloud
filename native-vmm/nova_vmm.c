@@ -252,6 +252,30 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             if(group!=7)write_operand(v,dst,word,r);
             break;
         }
+        // Indirect control transfers and stack operands (real mode).
+        case 0xff:{
+            uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
+            operand rm=decode_rm(v,m,override);
+            if(group==7||((group==3||group==5)&&rm.reg))goto unsupported;
+            uint16_t target=read_operand(v,rm,true);
+            if(group<=1){
+                uint16_t carry=v->flags&CF;
+                write_operand(v,rm,true,alu(v,target,1,16,group==1));
+                v->flags=(uint16_t)((v->flags&~CF)|carry);
+            }else if(group==2){push(v,v->ip);v->ip=target;}
+            else if(group==3||group==5){
+                uint16_t seg=read16(v,rm.segment,(uint16_t)(rm.offset+2));
+                if(group==3){push(v,v->seg[NOVA_CS]);push(v,v->ip);}
+                v->seg[NOVA_CS]=seg;v->ip=target;
+            }else if(group==4)v->ip=target;
+            else push(v,target);
+            break;
+        }
+        case 0x8f:{
+            uint8_t m=fetch8(v);if(((m>>3)&7u)!=0)goto unsupported;
+            operand rm=decode_rm(v,m,override);
+            write_operand(v,rm,true,pop(v));break;
+        }
         case 0x84: case 0x85:{
             uint8_t m=fetch8(v);bool word=op==0x85;
             operand rm=decode_rm(v,m,override),reg={.reg=true,.index=(m>>3)&7u};
