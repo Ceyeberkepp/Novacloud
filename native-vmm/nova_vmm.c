@@ -294,6 +294,33 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             operand rm=decode_rm(v,m,override);
             write_operand(v,rm,true,pop(v));break;
         }
+        // Unsigned multiply and divide, with guest divide-error vector.
+        case 0xf6:case 0xf7:{
+            uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
+            bool word=op==0xf7;
+            if(group!=4&&group!=6)goto unsupported;
+            operand rm=decode_rm(v,m,override);
+            uint32_t x=read_operand(v,rm,word);
+            if(group==4){
+                uint32_t product=x*(word?v->regs[NOVA_AX]:get8(v,0));
+                v->regs[NOVA_AX]=(uint16_t)product;
+                if(word)v->regs[NOVA_DX]=(uint16_t)(product>>16);
+                v->flags&=(uint16_t)~(CF|OF);
+                if(product>(word?65535u:255u))v->flags|=CF|OF;
+            }else{
+                uint32_t dividend=word?((uint32_t)v->regs[NOVA_DX]<<16)|v->regs[NOVA_AX]:v->regs[NOVA_AX];
+                if(!x||dividend/x>(word?65535u:255u)){
+                    uint16_t target=read16(v,0,0),seg=read16(v,0,2);
+                    if(!target&&!seg)goto unsupported;
+                    push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
+                    v->flags&=(uint16_t)~(IF|0x100u);v->seg[NOVA_CS]=seg;v->ip=target;
+                    break;
+                }
+                if(word){v->regs[NOVA_AX]=(uint16_t)(dividend/x);v->regs[NOVA_DX]=(uint16_t)(dividend%x);}
+                else {set8(v,0,(uint8_t)(dividend/x));set8(v,4,(uint8_t)(dividend%x));}
+            }
+            break;
+        }
         case 0x84: case 0x85:{
             uint8_t m=fetch8(v);bool word=op==0x85;
             operand rm=decode_rm(v,m,override),reg={.reg=true,.index=(m>>3)&7u};
