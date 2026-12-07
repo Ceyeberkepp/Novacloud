@@ -16,12 +16,12 @@ typedef struct {
     uint16_t regs[8], seg[4], ip, flags;
     uint8_t output[NOVA_OUTPUT_SIZE];
     size_t output_len;
-    // Borrowed immutable disk image, retained by the caller during VM execution.
-    const uint8_t *disk;
-    size_t disk_len;
     uint64_t instructions;
     uint8_t fault_opcode;
     bool halted;
+    // Borrowed immutable image; caller keeps it alive until the VM is reset.
+    const uint8_t *disk;
+    size_t disk_len;
 } nova_vm;
 
 void nova_reset(nova_vm *vm);

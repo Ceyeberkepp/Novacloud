@@ -2,7 +2,7 @@
 #include "nova_vmm.h"
 #include <string.h>
 
-enum { CF=1, PF=4, AF=16, ZF=64, SF=128, DF=1024, OF=2048 };
+enum { CF=1, PF=4, AF=16, ZF=64, SF=128, IF=512, DF=1024, OF=2048 };
 static size_t physical(uint16_t s, uint16_t o) { return (((size_t)s << 4) + o) & (NOVA_RAM_SIZE-1u); }
 uint8_t nova_read8(const nova_vm *v,uint16_t s,uint16_t o) { return v->ram[physical(s,o)]; }
 void nova_write8(nova_vm *v,uint16_t s,uint16_t o,uint8_t b) { v->ram[physical(s,o)]=b; }
@@ -11,9 +11,10 @@ bool nova_load_boot_sector(nova_vm *v,const uint8_t *b,size_t n) {
     if(!b || n!=512 || b[510]!=0x55 || b[511]!=0xaa) return false;
     nova_reset(v); memcpy(v->ram+NOVA_BOOT_ADDRESS,b,n); v->ip=NOVA_BOOT_ADDRESS; return true;
 }
-bool nova_load_disk_image(nova_vm *v,const uint8_t *image,size_t n){
-    if(!image||n<512||n>NOVA_MAX_DISK_SIZE||n%512||!nova_load_boot_sector(v,image,512))return false;
-    v->disk=image;v->disk_len=n;v->regs[NOVA_DX]=0x80;return true;
+bool nova_load_disk_image(nova_vm *v,const uint8_t *image,size_t len) {
+    if(!image || len<512 || len>NOVA_MAX_DISK_SIZE || len%512 ||
+       !nova_load_boot_sector(v,image,512)) return false;
+    v->disk=image;v->disk_len=len;v->regs[NOVA_DX]=0x80;return true;
 }
 static uint8_t fetch8(nova_vm *v) { uint8_t b=nova_read8(v,v->seg[NOVA_CS],v->ip); v->ip=(uint16_t)(v->ip+1); return b; }
 static uint16_t fetch16(nova_vm *v) { uint16_t lo=fetch8(v); return (uint16_t)(lo|((uint16_t)fetch8(v)<<8)); }
@@ -90,34 +91,71 @@ static uint16_t logic_flags(nova_vm *v,uint16_t x,bool word){
     if(!parity)v->flags|=PF;
     return r;
 }
-// Restricted firmware service, not a general interrupt controller.
-static void disk_status(nova_vm *v,uint8_t error,uint8_t count){
-    set8(v,4,error);set8(v,0,count);
-    if(error)v->flags|=CF;else v->flags&=(uint16_t)~CF;
-}
-static void bios_disk(nova_vm *v){
-    unsigned fn=get8(v,4),drive=get8(v,2);
-    if(drive!=0x80||!v->disk){disk_status(v,0x01,0);return;}
-    if(fn==0){disk_status(v,0,0);return;}
-    if(fn!=2){disk_status(v,0x01,0);return;} // Writes and unsupported calls are denied.
-    unsigned count=get8(v,0),cl=get8(v,1),ch=get8(v,5),head=get8(v,6);
-    unsigned sector=cl&63u,cylinder=ch|((cl&0xc0u)<<2);
-    if(!count||count>127||!sector||sector>63||head>=16||sector+count-1>63){disk_status(v,0x04,0);return;}
-    size_t lba=((size_t)cylinder*16u+head)*63u+sector-1u;
-    size_t bytes=(size_t)count*512u,at=lba*512u;
-    uint16_t offset=v->regs[NOVA_BX],seg=v->seg[NOVA_ES];
-    // Refuse a transfer crossing a 64 KiB offset or physical DMA boundary.
-    size_t phys=physical(seg,offset);
-    if((size_t)offset+bytes>65536u||(phys&0xffffu)+bytes>65536u||phys+bytes>NOVA_RAM_SIZE){disk_status(v,0x09,0);return;}
-    if(at>v->disk_len||bytes>v->disk_len-at){disk_status(v,0x04,0);return;}
-    memcpy(v->ram+phys,v->disk+at,bytes);
-    disk_status(v,0,(uint8_t)count);
-}
 static enum nova_result output(nova_vm *v,uint16_t port,uint8_t b) {
     // Synthetic debug port only. Guest never accesses a host device.
     if(port!=0xe9)return NOVA_IO_FAULT;
     if(v->output_len>=NOVA_OUTPUT_SIZE)return NOVA_OUTPUT_FULL;
     v->output[v->output_len++]=b;return NOVA_BUDGET;
+}
+// Minimal synthetic BIOS services. Disk reads never expose host files or devices.
+// Geometry is fixed to 16 heads and 63 sectors; the final cylinder can be partial.
+static void disk_status(nova_vm *v,uint8_t status) {
+    set8(v,4,status);
+    if(status)v->flags|=CF;else v->flags&=(uint16_t)~CF;
+}
+static bool disk_copy(nova_vm *v,uint64_t lba,unsigned count,uint16_t seg,uint16_t off) {
+    if(!v->disk || !count || count>127 || lba>=v->disk_len/512 ||
+       count>v->disk_len/512-lba || (uint32_t)off+count*512u>65536u)
+        return false;
+    size_t start=physical(seg,off), bytes=count*512u;
+    // Reject physical wrap and DMA crossing a 64KiB physical boundary.
+    if(bytes>NOVA_RAM_SIZE-start || (start&0xffffu)+bytes>65536u)return false;
+    memcpy(v->ram+start,v->disk+(size_t)lba*512u,bytes);return true;
+}
+static enum nova_result bios(nova_vm *v,uint8_t irq) {
+    if(irq==0x10 && get8(v,4)==0x0e)return output(v,0xe9,get8(v,0));
+    if(irq!=0x13)return NOVA_UNSUPPORTED;
+    uint8_t fn=get8(v,4);
+    if(!v->disk || get8(v,2)!=0x80){set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;}
+    if(fn==0){set8(v,0,0);disk_status(v,0);return NOVA_BUDGET;}
+    if(fn==2){
+        unsigned count=get8(v,0), cl=get8(v,1), ch=get8(v,5), head=get8(v,6);
+        unsigned cyl=ch|((cl&0xc0u)<<2), sector=cl&63u;
+        uint64_t lba=((uint64_t)cyl*16u+head)*63u+sector-1u;
+        bool valid=sector>0 && head<16 && count<=64u-sector &&
+          disk_copy(v,lba,count,v->seg[NOVA_ES],v->regs[NOVA_BX]);
+        set8(v,0,valid?(uint8_t)count:0);disk_status(v,valid?0:4);return NOVA_BUDGET;
+    }
+    if(fn==8){
+        unsigned maxc=(unsigned)((v->disk_len/512u-1u)/(16u*63u));
+        set8(v,5,(uint8_t)maxc);set8(v,1,(uint8_t)(63u|((maxc>>2)&0xc0u)));
+        set8(v,6,15);set8(v,2,1);disk_status(v,0);return NOVA_BUDGET;
+    }
+    if(fn==0x41 && v->regs[NOVA_BX]==0x55aa){
+        v->regs[NOVA_BX]=0xaa55;v->regs[NOVA_CX]=1;disk_status(v,0);set8(v,4,0x30);return NOVA_BUDGET;
+    }
+    if(fn==0x42){
+        uint16_t seg=v->seg[NOVA_DS], off=v->regs[NOVA_SI];
+        if(off>0xfff0u || nova_read8(v,seg,off)!=16 || nova_read8(v,seg,(uint16_t)(off+1))!=0){
+            disk_status(v,1);return NOVA_BUDGET;
+        }
+        unsigned count=read16(v,seg,(uint16_t)(off+2));
+        uint16_t dst=read16(v,seg,(uint16_t)(off+4)), ds=read16(v,seg,(uint16_t)(off+6));
+        uint64_t lba=0;for(unsigned i=0;i<8;i++)lba|=(uint64_t)nova_read8(v,seg,(uint16_t)(off+8+i))<<(8*i);
+        bool valid=disk_copy(v,lba,count,ds,dst);
+        if(!valid)write16(v,seg,(uint16_t)(off+2),0);
+        disk_status(v,valid?0:4);return NOVA_BUDGET;
+    }
+    set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;
+}
+static bool condition(const nova_vm *v,unsigned code){
+    bool cf=(v->flags&CF)!=0,zf=(v->flags&ZF)!=0,sf=(v->flags&SF)!=0,
+         of=(v->flags&OF)!=0,pf=(v->flags&PF)!=0;
+    bool b=false;
+    switch(code>>1){case 0:b=of;break;case 1:b=cf;break;case 2:b=zf;break;
+    case 3:b=cf||zf;break;case 4:b=sf;break;case 5:b=pf;break;
+    case 6:b=sf!=of;break;case 7:b=zf||sf!=of;break;}
+    return b!=((code&1u)!=0);
 }
 enum nova_result nova_run(nova_vm *v,uint64_t budget) {
     if(v->halted)return NOVA_HALTED;
@@ -147,7 +185,17 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             v->regs[reg]=alu(v,v->regs[reg],1,16,op>=0x48);
             v->flags=(uint16_t)((v->flags&~CF)|carry);continue;
         }
+        if(op>=0x70&&op<=0x7f){int8_t d=(int8_t)fetch8(v);if(condition(v,op&15u))v->ip=(uint16_t)(v->ip+d);continue;}
         switch(op){
+        case 0xfa:v->flags&=(uint16_t)~IF;break;
+        case 0xfb:v->flags|=IF;break;
+        case 0xf8:v->flags&=(uint16_t)~CF;break;
+        case 0xf9:v->flags|=CF;break;
+        case 0x9c:push(v,v->flags);break;
+        case 0x9d:v->flags=(uint16_t)(pop(v)|2u);break;
+        case 0xea:{uint16_t target=fetch16(v),seg=fetch16(v);v->ip=target;v->seg[NOVA_CS]=seg;break;}
+        case 0xcd:{uint8_t irq=fetch8(v);enum nova_result r=bios(v,irq);if(r==NOVA_UNSUPPORTED)goto unsupported;if(r!=NOVA_BUDGET){v->ip=start;return r;}break;}
+
         case 0x8c: case 0x8e:{
             uint8_t m=fetch8(v);unsigned s=(m>>3)&7u;
             if(s>3||(op==0x8e&&s==NOVA_CS))goto unsupported;
@@ -183,7 +231,6 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         }
         case 0xfc:v->flags&=(uint16_t)~DF;break;
         case 0xfd:v->flags|=DF;break;
-        case 0xcd:{uint8_t vector=fetch8(v);if(vector!=0x13)goto unsupported;bios_disk(v);break;}
         case 0xe2:{int8_t d=(int8_t)fetch8(v);v->regs[NOVA_CX]--;if(v->regs[NOVA_CX])v->ip=(uint16_t)(v->ip+d);break;}
         case 0x90: break;
         case 0xf4: v->halted=true;return NOVA_HALTED;
@@ -195,8 +242,6 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0x3d: (void)alu(v,v->regs[NOVA_AX],fetch16(v),16,true);break;
         case 0xeb: {int8_t d=(int8_t)fetch8(v);v->ip=(uint16_t)(v->ip+d);break;}
         case 0xe9: {int16_t d=(int16_t)fetch16(v);v->ip=(uint16_t)(v->ip+d);break;}
-        case 0x72: case 0x73:{int8_t d=(int8_t)fetch8(v);if(((v->flags&CF)!=0)==(op==0x72))v->ip=(uint16_t)(v->ip+d);break;}
-        case 0x74: case 0x75: {int8_t d=(int8_t)fetch8(v);if(((v->flags&ZF)!=0)==(op==0x74))v->ip=(uint16_t)(v->ip+d);break;}
         case 0xe8: {int16_t d=(int16_t)fetch16(v);push(v,v->ip);v->ip=(uint16_t)(v->ip+d);break;}
         case 0xc3: v->ip=pop(v);break;
         case 0xe6: case 0xee: {uint16_t port=op==0xe6?fetch8(v):v->regs[NOVA_DX];enum nova_result r=output(v,port,get8(v,0));if(r!=NOVA_BUDGET){v->ip=start;return r;}break;}

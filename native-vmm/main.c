@@ -13,12 +13,19 @@ int main(int argc,char **argv){
         budget=(uint64_t)value;
     }
     FILE *input=fopen(argv[1],"rb");if(!input){perror("boot sector");return 2;}
-    uint8_t *image=malloc(NOVA_MAX_DISK_SIZE);if(!image){fclose(input);perror("image allocation");return 2;}
-    size_t len=fread(image,1,NOVA_MAX_DISK_SIZE,input);
-    int excess=fgetc(input);bool failed=ferror(input)!=0;fclose(input);
-    if(failed||len<512||len%512||excess!=EOF){fputs("Expected a sector-aligned image of 512 bytes to 16 MiB\n",stderr);free(image);return 2;}
+    if(fseek(input,0,SEEK_END)!=0){perror("image seek");fclose(input);return 2;}
+    long size=ftell(input);
+    if(size<512 || size>NOVA_MAX_DISK_SIZE || size%512 || fseek(input,0,SEEK_SET)!=0){
+        fputs("Expected a sector-aligned image of 512 bytes to 16 MiB\n",stderr);fclose(input);return 2;
+    }
+    size_t len=(size_t)size;
+    uint8_t *image=malloc(len);
+    if(!image){perror("image allocation");fclose(input);return 2;}
+    size_t got=fread(image,1,len,input);int extra=fgetc(input);
+    bool failed=ferror(input)!=0;fclose(input);
+    if(failed||got!=len||extra!=EOF){fputs("Image changed or read failed\n",stderr);free(image);return 2;}
     nova_vm *vm=calloc(1,sizeof(*vm));if(!vm){perror("VM allocation");free(image);return 2;}
-    if(!nova_load_disk_image(vm,image,len)){fputs("Invalid disk image or boot signature\n",stderr);free(vm);free(image);return 2;}
+    if(!nova_load_disk_image(vm,image,len)){fputs("Invalid boot signature\n",stderr);free(image);free(vm);return 2;}
     enum nova_result result=nova_run(vm,budget);
     for(size_t i=0;i<vm->output_len;i++){
         unsigned c=vm->output[i];if(c>=32&&c<=126)putchar((int)c);else printf("\\x%02x",c);

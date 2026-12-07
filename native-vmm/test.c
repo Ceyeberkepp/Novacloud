@@ -38,21 +38,43 @@ int main(void){
     const uint8_t incdec[]={0xb8,0xff,0xff,0x05,1,0,0x40,0x48,0xf4};
     load(v,incdec,sizeof(incdec));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x41)==0x41);
     const uint8_t badseg[]={0x8e,0xc8};load(v,badseg,sizeof(badseg));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->seg[NOVA_CS]==0&&v->ip==NOVA_BOOT_ADDRESS);
-    // Stage two of a boot program is fetched from virtual disk, not the host.
+    // Execute stage 1 from 7C00, read stage 2 via INT 13h, then jump to it.
     uint8_t image[1024]={0};
-    const uint8_t stage1[]={0xb8,1,2,0xbb,0x00,0x80,0xb9,2,0,0xba,0x80,0,0xcd,0x13,0x72,3,0xe9,0xed,3,0xf4};
+    const uint8_t stage1[]={0xb8,0x01,0x02,0xbb,0x00,0x80,0xb9,0x02,0x00,
+      0xba,0x80,0x00,0xcd,0x13,0x72,0x05,0xea,0x00,0x80,0x00,0x00,0xf4};
+    const uint8_t stage2[]={0xb4,0x0e,0xb0,'S',0xcd,0x10,0xb0,'2',0xcd,0x10,0xf4};
     memcpy(image,stage1,sizeof(stage1));image[510]=0x55;image[511]=0xaa;
-    const uint8_t stage2[]={0xb0,'2',0xe6,0xe9,0xf4};memcpy(image+512,stage2,sizeof(stage2));
-    assert(nova_load_disk_image(v,image,sizeof(image)));assert(nova_run(v,30)==NOVA_HALTED);
-    assert(v->output_len==1&&v->output[0]=='2'&&v->ip==0x8005);
-    // Invalid LBA and forbidden disk writes return CF without touching guest RAM/image.
-    const uint8_t fail[]={0xb8,1,2,0xbb,0x00,0x80,0xb9,3,0,0xcd,0x13,0xf4};
-    memcpy(image,fail,sizeof(fail));assert(nova_load_disk_image(v,image,sizeof(image)));
-    assert(nova_run(v,20)==NOVA_HALTED&&(v->flags&1)&&v->regs[NOVA_AX]==0x0400&&nova_read8(v,0,0x8000)==0);
-    const uint8_t wr[]={0xb8,1,3,0xcd,0x13,0xf4};memcpy(image,wr,sizeof(wr));
-    assert(nova_load_disk_image(v,image,sizeof(image)));assert(nova_run(v,10)==NOVA_HALTED&&(v->flags&1)&&image[512]==0xb0);
+    memcpy(image+512,stage2,sizeof(stage2));
+    assert(!nova_load_disk_image(v,image,513));
+    assert(nova_load_disk_image(v,image,sizeof(image))&&v->regs[NOVA_DX]==0x80);
+    assert(nova_run(v,30)==NOVA_HALTED&&v->output_len==2&&memcmp(v->output,"S2",2)==0);
+    assert(memcmp(image+512,stage2,sizeof(stage2))==0); // read-only image
+    // Invalid LBA, DMA crossing, wrong drive, and no partial memory modification.
+    assert(nova_load_disk_image(v,image,sizeof(image)));
+    v->ram[NOVA_BOOT_ADDRESS]=0xcd;v->ram[NOVA_BOOT_ADDRESS+1]=0x13;
+    v->regs[NOVA_AX]=0x0201;v->regs[NOVA_CX]=3;v->regs[NOVA_BX]=0x8000;
+    v->ram[0x8000]=0x5a;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->regs[NOVA_AX]==0x0400&&v->ram[0x8000]==0x5a);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0201;v->regs[NOVA_CX]=2;v->regs[NOVA_BX]=0xff00;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1));
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0201;v->regs[NOVA_DX]=0x81;v->regs[NOVA_BX]=0x8000;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x8000]==0x5a);
+    // Writes are denied and the disk image is unchanged.
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0301;v->regs[NOVA_DX]=0x80;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&memcmp(image+512,stage2,sizeof(stage2))==0);
+    // EDD detection and extended disk addressing packet.
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4100;v->regs[NOVA_BX]=0x55aa;v->regs[NOVA_DX]=0x80;
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&v->regs[NOVA_BX]==0xaa55&&v->regs[NOVA_CX]==1);
+    const uint8_t dap[]={16,0,1,0,0,0x90,0,0,1,0,0,0,0,0,0,0};
+    memcpy(v->ram+0x600,dap,sizeof(dap));
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4200;v->regs[NOVA_SI]=0x600;
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&memcmp(v->ram+0x9000,stage2,sizeof(stage2))==0);
+    v->ram[0x60f]=0x80;v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4200;v->ram[0x9000]=0x77;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x9000]==0x77&&v->ram[0x602]==0);
+    const uint8_t unknown_irq[]={0xcd,0x21};
+    load(v,unknown_irq,sizeof(unknown_irq));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
     nova_write8(v,0xffff,0x10,0x42);assert(nova_read8(v,0,0)==0x42);
     nova_vm *other=calloc(1,sizeof(*other));assert(other);nova_reset(other);assert(nova_read8(other,0,0)==0);
-    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations and multi-stage virtual disk boot.");
+    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges and BIOS teletype.");
     return 0;
 }

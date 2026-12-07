@@ -10,7 +10,7 @@ make -C native-vmm test
 ./native-vmm/nova-vmm disk-image.bin 100000
 ```
 
-The input is a sector-aligned raw image of 512 bytes to 16 MiB, with a boot signature 55 AA in the first sector. The loader places the first sector at 0000:7C00. A limited firmware INT 13h service allows read-only CHS sector reads from this in-memory image. No general BIOS or interrupt controller is simulated. Tests exercise register operations, arithmetic flags, conditional branches, call/return, 20-bit segmented memory, memory isolation, bounded execution, invalid opcodes and restricted I/O. Guest output is captured through synthetic port E9 only; no guest instruction performs host I/O. This is a CPU interpreter prototype, not a general-purpose VM manager or a security-certified sandbox. No Linux or Windows boot is claimed.
+The input is a read-only raw disk image, 512 bytes through 16 MiB, sector aligned, with signature 55 AA in the first sector. The loader places the first sector at 0000:7C00 and initializes DL to 80h. A minimal synthetic BIOS exposes disk reads and teletype output, not a full PC firmware. Tests exercise register operations, arithmetic flags, conditional branches, call/return, 20-bit segmented memory, memory isolation, bounded execution, invalid opcodes and restricted I/O. Guest output is captured through synthetic port E9 only; no guest instruction performs host I/O. This is a CPU interpreter prototype, not a general-purpose VM manager or a security-certified sandbox. No Linux or Windows boot is claimed.
 
 ## Architecture and next milestones
 
@@ -24,6 +24,11 @@ The legacy local-lab QEMU agent is not the original engine and is not installed 
 
 ### Real-mode instruction expansion
 
-The original decoder now implements 16-bit ModR/M effective addresses (including BP/SS selection and signed displacement), segment register moves and a single segment override, direct memory loads/stores, LEA, register/memory arithmetic and XOR, INC/DEC preserving carry, LODS/STOS, direction flags and LOOP. Tests cover actual guest instructions and address isolation. This is still a limited real-mode prototype; no general BIOS interrupts, protected mode, long mode, paging or operating-system boot yet.
+The original decoder now implements 16-bit ModR/M effective addresses (including BP/SS selection and signed displacement), segment register moves and a single segment override, direct memory loads/stores, LEA, register/memory arithmetic and XOR, INC/DEC preserving carry, LODS/STOS, direction flags and LOOP. Tests cover actual guest instructions and address isolation. This is still a limited real-mode prototype; no full BIOS interrupt subsystem, protected mode, long mode, paging or operating-system boot yet.
 
-The initial read-only disk device exposes firmware INT 13h reset and CHS reads for drive 0x80, with 16 heads and 63 sectors per track. Transfers are checked against image length and 64 KiB boundaries; writes fail. The test includes a two-stage boot program which loads sector two into guest RAM and executes it. This is not full OS boot or a production storage engine.
+
+### Original virtual disk and boot services
+
+The interpreter can load a second-stage bootloader via synthetic BIOS INT 13h CHS reads and extended LBA reads (EDD detection and 16-byte address packets). The image is caller-owned and immutable; the CLI loads a bounded raw image into memory. Guest reads are validated for drive, count, image bounds, segment and DMA boundaries before copying. Unsupported disk operations return carry set, including all writes. INT 10h teletype captures bounded output without accessing host devices. The CPU now supports all short conditional branches, far immediate jumps, carry/interrupt flag operations and PUSHF/POPF. Interrupt flags are stored but asynchronous interrupts are not delivered yet.
+
+The essential smoke test executes real guest bytes in two sectors, verifying stage 1 loads stage 2 and stage 2 emits text. It also checks EDD addressing and rejected invalid disk accesses. This is not yet general BIOS/UEFI, ISO boot, persistent virtual storage, Linux or Windows support.
