@@ -38,8 +38,21 @@ int main(void){
     const uint8_t incdec[]={0xb8,0xff,0xff,0x05,1,0,0x40,0x48,0xf4};
     load(v,incdec,sizeof(incdec));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x41)==0x41);
     const uint8_t badseg[]={0x8e,0xc8};load(v,badseg,sizeof(badseg));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->seg[NOVA_CS]==0&&v->ip==NOVA_BOOT_ADDRESS);
+    // Stage two of a boot program is fetched from virtual disk, not the host.
+    uint8_t image[1024]={0};
+    const uint8_t stage1[]={0xb8,1,2,0xbb,0x00,0x80,0xb9,2,0,0xba,0x80,0,0xcd,0x13,0x72,3,0xe9,0xed,3,0xf4};
+    memcpy(image,stage1,sizeof(stage1));image[510]=0x55;image[511]=0xaa;
+    const uint8_t stage2[]={0xb0,'2',0xe6,0xe9,0xf4};memcpy(image+512,stage2,sizeof(stage2));
+    assert(nova_load_disk_image(v,image,sizeof(image)));assert(nova_run(v,30)==NOVA_HALTED);
+    assert(v->output_len==1&&v->output[0]=='2'&&v->ip==0x8005);
+    // Invalid LBA and forbidden disk writes return CF without touching guest RAM/image.
+    const uint8_t fail[]={0xb8,1,2,0xbb,0x00,0x80,0xb9,3,0,0xcd,0x13,0xf4};
+    memcpy(image,fail,sizeof(fail));assert(nova_load_disk_image(v,image,sizeof(image)));
+    assert(nova_run(v,20)==NOVA_HALTED&&(v->flags&1)&&v->regs[NOVA_AX]==0x0400&&nova_read8(v,0,0x8000)==0);
+    const uint8_t wr[]={0xb8,1,3,0xcd,0x13,0xf4};memcpy(image,wr,sizeof(wr));
+    assert(nova_load_disk_image(v,image,sizeof(image)));assert(nova_run(v,10)==NOVA_HALTED&&(v->flags&1)&&image[512]==0xb0);
     nova_write8(v,0xffff,0x10,0x42);assert(nova_read8(v,0,0)==0x42);
     nova_vm *other=calloc(1,sizeof(*other));assert(other);nova_reset(other);assert(nova_read8(other,0,0)==0);
-    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides and string operations.");
+    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations and multi-stage virtual disk boot.");
     return 0;
 }
