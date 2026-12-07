@@ -236,6 +236,20 @@ int main(void){
     const uint8_t zeroror[]={0xd2,0xc8,0xf4};
     load(v,zeroror,sizeof(zeroror));v->regs[NOVA_AX]=0x81;v->regs[NOVA_CX]=32;v->flags=0x846;
     assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0x81&&v->flags==0x846);
+    // Exchanges, sign extension and flag transfer preserve unrelated state.
+    const uint8_t exchange[]={0x86,0xe0,0x93,0x87,0x06,0,0x80,0xf4};
+    load(v,exchange,sizeof(exchange));v->regs[NOVA_AX]=0x1234;v->regs[NOVA_BX]=0x5678;
+    v->ram[0x8000]=0xcd;v->ram[0x8001]=0xab;v->flags=0x843;
+    assert(nova_run(v,4)==NOVA_HALTED&&v->regs[NOVA_AX]==0xabcd&&v->regs[NOVA_BX]==0x3412);
+    assert(v->ram[0x8000]==0x78&&v->ram[0x8001]==0x56&&v->flags==0x843);
+    const uint8_t extend[]={0x98,0x99,0xf4};
+    load(v,extend,sizeof(extend));v->regs[NOVA_AX]=0x1280;v->flags=0x843;
+    assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0xff80&&v->regs[NOVA_DX]==0xffff&&v->flags==0x843);
+    load(v,extend,sizeof(extend));v->regs[NOVA_AX]=0xff7f;v->regs[NOVA_DX]=0xffff;
+    assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0x7f&&v->regs[NOVA_DX]==0);
+    const uint8_t transfer[]={0x9e,0xf5,0x9f,0xf4};
+    load(v,transfer,sizeof(transfer));v->regs[NOVA_AX]=0xff12;v->flags=0x802;
+    assert(nova_run(v,4)==NOVA_HALTED&&v->regs[NOVA_AX]==0xd612&&v->flags==0x8d6);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
     return 0;
 }

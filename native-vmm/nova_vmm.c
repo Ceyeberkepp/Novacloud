@@ -522,6 +522,24 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             unsigned group=op&0xfcu;
             write_operand(v,acc,word,logic_flags(v,(uint16_t)(group==0x0c?(y|x):group==0x24?(y&x):(y^x)),word));break;
         }
+        // Register exchanges and sign extension, without modifying flags.
+        case 0x86:case 0x87:{
+            uint8_t m=fetch8(v);bool word=op==0x87;
+            operand rm=decode_rm(v,m,override),reg={.reg=true,.index=(m>>3)&7u};
+            uint16_t a=read_operand(v,rm,word),b=read_operand(v,reg,word);
+            write_operand(v,rm,word,b);write_operand(v,reg,word,a);break;
+        }
+        case 0x91:case 0x92:case 0x93:case 0x94:case 0x95:case 0x96:case 0x97:{
+            unsigned r=op&7u;uint16_t a=v->regs[NOVA_AX];
+            v->regs[NOVA_AX]=v->regs[r];v->regs[r]=a;break;
+        }
+        case 0x98:{
+            uint16_t a=get8(v,0);v->regs[NOVA_AX]=(uint16_t)(a|((a&0x80u)?0xff00u:0u));break;
+        }
+        case 0x99:v->regs[NOVA_DX]=(v->regs[NOVA_AX]&0x8000u)?0xffffu:0u;break;
+        case 0xf5:v->flags^=CF;break;
+        case 0x9f:set8(v,4,(uint8_t)((v->flags&0xd5u)|2u));break;
+        case 0x9e:v->flags=(uint16_t)((v->flags&~0xd5u)|(get8(v,4)&0xd5u)|2u);break;
         case 0x90: break;
         case 0xf4: v->halted=true;return NOVA_HALTED;
         case 0x04: set8(v,0,(uint8_t)alu(v,get8(v,0),fetch8(v),8,false));break;
