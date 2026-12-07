@@ -156,6 +156,19 @@ int main(void){
     assert(nova_read8(v,0,v->regs[NOVA_SP])==0x00&&nova_read8(v,0,(uint16_t)(v->regs[NOVA_SP]+1))==0x7c);
     load(v,divword,sizeof(divword));v->regs[NOVA_DX]=1;v->regs[NOVA_BX]=1;
     assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->regs[NOVA_DX]==1&&v->ip==NOVA_BOOT_ADDRESS);
+    const uint8_t signedmul[]={0xf6,0xeb,0xf4};
+    load(v,signedmul,sizeof(signedmul));v->regs[NOVA_AX]=0xfe;v->regs[NOVA_BX]=3;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0xfffa&&!(v->flags&0x801));
+    load(v,signedmul,sizeof(signedmul));v->regs[NOVA_AX]=0x80;v->regs[NOVA_BX]=2;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0xff00&&(v->flags&0x801)==0x801);
+    const uint8_t signeddiv[]={0xf7,0xfb,0xf4};
+    load(v,signeddiv,sizeof(signeddiv));v->regs[NOVA_AX]=0xfff9;v->regs[NOVA_DX]=0xffff;v->regs[NOVA_BX]=3;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0xfffe&&v->regs[NOVA_DX]==0xffff);
+    load(v,signeddiv,sizeof(signeddiv));v->regs[NOVA_DX]=0x8000;v->regs[NOVA_BX]=0xffff;
+    assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->regs[NOVA_DX]==0x8000&&v->regs[NOVA_AX]==0);
+    const uint8_t signedbyte[]={0xf6,0xfb,0xf4};
+    load(v,signedbyte,sizeof(signedbyte));v->regs[NOVA_AX]=0xfff9;v->regs[NOVA_BX]=3;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0xfffe);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges and BIOS teletype.");
     return 0;
 }

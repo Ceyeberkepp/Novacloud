@@ -294,30 +294,44 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             operand rm=decode_rm(v,m,override);
             write_operand(v,rm,true,pop(v));break;
         }
-        // Unsigned multiply and divide, with guest divide-error vector.
+        // Signed and unsigned multiply/divide. Widen before division to avoid host overflow.
         case 0xf6:case 0xf7:{
             uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
             bool word=op==0xf7;
-            if(group!=4&&group!=6)goto unsupported;
+            if(group<4)goto unsupported;
             operand rm=decode_rm(v,m,override);
             uint32_t x=read_operand(v,rm,word);
-            if(group==4){
-                uint32_t product=x*(word?v->regs[NOVA_AX]:get8(v,0));
-                v->regs[NOVA_AX]=(uint16_t)product;
-                if(word)v->regs[NOVA_DX]=(uint16_t)(product>>16);
+            uint32_t base=word?65536u:256u;
+            uint32_t acc=word?v->regs[NOVA_AX]:get8(v,0);
+            int64_t sx=x>=base/2?(int64_t)x-base:x;
+            int64_t sa=acc>=base/2?(int64_t)acc-base:acc;
+            if(group==4||group==5){
+                int64_t product=group==4?(int64_t)x*acc:sx*sa;
+                uint32_t bits=(uint32_t)product;
+                v->regs[NOVA_AX]=(uint16_t)bits;
+                if(word)v->regs[NOVA_DX]=(uint16_t)(bits>>16);
                 v->flags&=(uint16_t)~(CF|OF);
-                if(product>(word?65535u:255u))v->flags|=CF|OF;
+                if(group==4?product>=base:(product<-(int64_t)(base/2)||product>=(int64_t)(base/2)))v->flags|=CF|OF;
             }else{
-                uint32_t dividend=word?((uint32_t)v->regs[NOVA_DX]<<16)|v->regs[NOVA_AX]:v->regs[NOVA_AX];
-                if(!x||dividend/x>(word?65535u:255u)){
+                uint32_t raw=word?((uint32_t)v->regs[NOVA_DX]<<16)|v->regs[NOVA_AX]:v->regs[NOVA_AX];
+                int64_t modulus=(int64_t)base*base;
+                int64_t dividend=raw, divisor=x;
+                if(group==7){if(dividend>=modulus/2)dividend-=modulus;divisor=sx;}
+                int64_t q=0,r=0;
+                bool fault=divisor==0;
+                if(!fault){
+                    q=dividend/divisor;r=dividend%divisor;
+                    fault=group==6?(q<0||q>=base):(q<-(int64_t)(base/2)||q>=(int64_t)(base/2));
+                }
+                if(fault){
                     uint16_t target=read16(v,0,0),seg=read16(v,0,2);
                     if(!target&&!seg)goto unsupported;
                     push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
                     v->flags&=(uint16_t)~(IF|0x100u);v->seg[NOVA_CS]=seg;v->ip=target;
                     break;
                 }
-                if(word){v->regs[NOVA_AX]=(uint16_t)(dividend/x);v->regs[NOVA_DX]=(uint16_t)(dividend%x);}
-                else {set8(v,0,(uint8_t)(dividend/x));set8(v,4,(uint8_t)(dividend%x));}
+                if(word){v->regs[NOVA_AX]=(uint16_t)q;v->regs[NOVA_DX]=(uint16_t)r;}
+                else {set8(v,0,(uint8_t)q);set8(v,4,(uint8_t)r);}
             }
             break;
         }
