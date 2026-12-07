@@ -181,6 +181,39 @@ int main(void){
     const uint8_t memshift[]={0xc0,0x2e,0x00,0x80,1,0xf4};
     load(v,memshift,sizeof(memshift));v->ram[0x8000]=0x81;
     assert(nova_run(v,2)==NOVA_HALTED&&v->ram[0x8000]==0x40&&(v->flags&0x801)==0x801);
-    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges and BIOS teletype.");
+    // A paused guest can resume on a host-supplied keyboard event, without host I/O.
+    const uint8_t console[]={0xb4,1,0xcd,0x16,0xb4,0,0xcd,0x16,0xb4,0x0e,0xcd,0x10,0xf4};
+    load(v,console,sizeof(console));
+    assert(nova_run(v,3)==NOVA_BUDGET&&(v->flags&64));
+    assert(nova_run(v,1)==NOVA_WAIT_INPUT&&v->ip==NOVA_BOOT_ADDRESS+6);
+    assert(nova_console_key(v,0x1e41));
+    assert(nova_run(v,5)==NOVA_HALTED&&v->output_len==1&&v->output[0]=='A');
+    nova_text_screen screen;
+    nova_console_snapshot(v,&screen);
+    assert(screen.cells[0]=='A'&&screen.cells[1]==7&&screen.cursor_col==1&&screen.cursor_row==0);
+    assert(other->key_count==0&&other->ram[NOVA_TEXT_ADDRESS]==' ');
+    // Peek does not consume input. Full queues reject new events and reset clears them.
+    const uint8_t peek[]={0xb4,1,0xcd,0x16,0xf4};
+    load(v,peek,sizeof(peek));assert(!nova_console_key(v,0));
+    for(unsigned i=0;i<NOVA_KEY_CAPACITY;i++)assert(nova_console_key(v,(uint16_t)(i+1)));
+    assert(!nova_console_key(v,0x1e41));
+    assert(nova_run(v,3)==NOVA_HALTED&&!(v->flags&64)&&v->regs[NOVA_AX]==1&&v->key_count==NOVA_KEY_CAPACITY);
+    load(v,console,sizeof(console));assert(v->key_count==0);
+    // Cursor positioning, scroll and direct guest video memory writes.
+    const uint8_t video[]={0xb8,0x00,0x02,0xba,79,24,0xcd,0x10,
+        0xb8,'Z',0x0e,0xcd,0x10,0xb8,0,3,0xcd,0x10,0xf4};
+    load(v,video,sizeof(video));
+    nova_write8(v,0xb800,0,'X');nova_write8(v,0xb800,1,0x1f);
+    nova_console_snapshot(v,&screen);assert(screen.cells[0]=='X'&&screen.cells[1]==0x1f);
+    assert(nova_run(v,9)==NOVA_HALTED);
+    nova_console_snapshot(v,&screen);
+    assert(screen.cells[0]==' '&&screen.cells[(23*NOVA_TEXT_COLS+79)*2]=='Z');
+    assert(screen.cursor_row==24&&screen.cursor_col==0&&v->regs[NOVA_DX]==0x1800);
+    // Rejected input and an exhausted output log do not alter the displayed text.
+    const uint8_t blocked[]={0xb8,'Q',0x0e,0xcd,0x10,0xf4};
+    load(v,blocked,sizeof(blocked));v->output_len=NOVA_OUTPUT_SIZE;
+    assert(nova_run(v,2)==NOVA_OUTPUT_FULL&&v->ip==NOVA_BOOT_ADDRESS+3);
+    nova_console_snapshot(v,&screen);assert(screen.cells[0]==' '&&screen.cursor_col==0);
+    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
     return 0;
 }

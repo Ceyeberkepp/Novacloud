@@ -6,7 +6,24 @@ enum { CF=1, PF=4, AF=16, ZF=64, SF=128, IF=512, DF=1024, OF=2048 };
 static size_t physical(uint16_t s, uint16_t o) { return (((size_t)s << 4) + o) & (NOVA_RAM_SIZE-1u); }
 uint8_t nova_read8(const nova_vm *v,uint16_t s,uint16_t o) { return v->ram[physical(s,o)]; }
 void nova_write8(nova_vm *v,uint16_t s,uint16_t o,uint8_t b) { v->ram[physical(s,o)]=b; }
-void nova_reset(nova_vm *v) { memset(v,0,sizeof(*v)); v->flags=2; v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS; }
+static void text_clear(nova_vm *v) {
+    for(size_t i=0;i<NOVA_TEXT_BYTES;i+=2){
+        v->ram[NOVA_TEXT_ADDRESS+i]=' ';v->ram[NOVA_TEXT_ADDRESS+i+1]=7;
+    }
+    v->cursor_row=0;v->cursor_col=0;
+}
+void nova_console_snapshot(const nova_vm *v,nova_text_screen *screen){
+    memcpy(screen->cells,v->ram+NOVA_TEXT_ADDRESS,NOVA_TEXT_BYTES);
+    screen->cursor_row=v->cursor_row;screen->cursor_col=v->cursor_col;
+}
+bool nova_console_key(nova_vm *v,uint16_t key){
+    if(!key || v->key_count>=NOVA_KEY_CAPACITY)return false;
+    size_t tail=(v->key_head+v->key_count)%NOVA_KEY_CAPACITY;
+    v->keys[tail]=key;v->key_count++;return true;
+}
+void nova_reset(nova_vm *v) {
+    memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;text_clear(v);
+}
 bool nova_load_boot_sector(nova_vm *v,const uint8_t *b,size_t n) {
     if(!b || n!=512 || b[510]!=0x55 || b[511]!=0xaa) return false;
     nova_reset(v); memcpy(v->ram+NOVA_BOOT_ADDRESS,b,n); v->ip=NOVA_BOOT_ADDRESS; return true;
@@ -101,6 +118,67 @@ static enum nova_result output(nova_vm *v,uint16_t port,uint8_t b) {
     if(v->output_len>=NOVA_OUTPUT_SIZE)return NOVA_OUTPUT_FULL;
     v->output[v->output_len++]=b;return NOVA_BUDGET;
 }
+// Original 80x25 text device; memory writes at B800:0000 are directly visible.
+static void text_scroll(nova_vm *v){
+    uint8_t *ram=v->ram+NOVA_TEXT_ADDRESS;
+    const size_t line=NOVA_TEXT_COLS*2u;
+    memmove(ram,ram+line,NOVA_TEXT_BYTES-line);
+    for(size_t i=NOVA_TEXT_BYTES-line;i<NOVA_TEXT_BYTES;i+=2){
+        ram[i]=' ';ram[i+1]=7;
+    }
+    v->cursor_row=NOVA_TEXT_ROWS-1;
+}
+static void text_teletype(nova_vm *v,uint8_t glyph){
+    switch(glyph){
+    case 7:break; // Bell has no host side effect.
+    case 8:if(v->cursor_col)v->cursor_col--;break;
+    case 10:v->cursor_row++;break;
+    case 13:v->cursor_col=0;break;
+    default:{
+        size_t cell=((size_t)v->cursor_row*NOVA_TEXT_COLS+v->cursor_col)*2u;
+        v->ram[NOVA_TEXT_ADDRESS+cell]=glyph;
+        if(++v->cursor_col==NOVA_TEXT_COLS){v->cursor_col=0;v->cursor_row++;}
+        break;
+    }}
+    if(v->cursor_row>=NOVA_TEXT_ROWS)text_scroll(v);
+}
+static enum nova_result video_bios(nova_vm *v){
+    uint8_t fn=get8(v,4);
+    if(fn==0 && get8(v,0)==3){text_clear(v);return NOVA_BUDGET;}
+    if(fn==2 && get8(v,7)==0){
+        unsigned row=get8(v,6),col=get8(v,2);
+        if(row>=NOVA_TEXT_ROWS||col>=NOVA_TEXT_COLS)return NOVA_UNSUPPORTED;
+        v->cursor_row=(uint8_t)row;v->cursor_col=(uint8_t)col;return NOVA_BUDGET;
+    }
+    if(fn==3 && get8(v,7)==0){
+        v->regs[NOVA_CX]=0x0607;
+        v->regs[NOVA_DX]=(uint16_t)((v->cursor_row<<8)|v->cursor_col);return NOVA_BUDGET;
+    }
+    if(fn==0x0f){
+        v->regs[NOVA_AX]=(uint16_t)((NOVA_TEXT_COLS<<8)|3u);set8(v,7,0);return NOVA_BUDGET;
+    }
+    if(fn==0x0e){
+        uint8_t glyph=get8(v,0);
+        enum nova_result r=output(v,0xe9,glyph);
+        if(r==NOVA_BUDGET)text_teletype(v,glyph);
+        return r;
+    }
+    return NOVA_UNSUPPORTED;
+}
+static enum nova_result keyboard_bios(nova_vm *v){
+    uint8_t fn=get8(v,4);
+    if(fn==0||fn==0x10){
+        if(!v->key_count)return NOVA_WAIT_INPUT;
+        v->regs[NOVA_AX]=v->keys[v->key_head];
+        v->key_head=(v->key_head+1)%NOVA_KEY_CAPACITY;v->key_count--;return NOVA_BUDGET;
+    }
+    if(fn==1||fn==0x11){
+        if(!v->key_count)v->flags|=ZF;
+        else {v->flags&=(uint16_t)~ZF;v->regs[NOVA_AX]=v->keys[v->key_head];}
+        return NOVA_BUDGET;
+    }
+    return NOVA_UNSUPPORTED;
+}
 // Minimal synthetic BIOS services. Disk reads never expose host files or devices.
 // Geometry is fixed to 16 heads and 63 sectors; the final cylinder can be partial.
 static void disk_status(nova_vm *v,uint8_t status) {
@@ -117,7 +195,8 @@ static bool disk_copy(nova_vm *v,uint64_t lba,unsigned count,uint16_t seg,uint16
     memcpy(v->ram+start,v->disk+(size_t)lba*512u,bytes);return true;
 }
 static enum nova_result bios(nova_vm *v,uint8_t irq) {
-    if(irq==0x10 && get8(v,4)==0x0e)return output(v,0xe9,get8(v,0));
+    if(irq==0x10)return video_bios(v);
+    if(irq==0x16)return keyboard_bios(v);
     if(irq!=0x13)return NOVA_UNSUPPORTED;
     uint8_t fn=get8(v,4);
     if(!v->disk || get8(v,2)!=0x80){set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;}

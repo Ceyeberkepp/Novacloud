@@ -10,7 +10,7 @@ make -C native-vmm test
 ./native-vmm/nova-vmm disk-image.bin 100000
 ```
 
-The input is a read-only raw disk image, 512 bytes through 16 MiB, sector aligned, with signature 55 AA in the first sector. The loader places the first sector at 0000:7C00 and initializes DL to 80h. A minimal synthetic BIOS exposes disk reads and teletype output, not a full PC firmware. Tests exercise register operations, arithmetic flags, conditional branches, call/return, 20-bit segmented memory, memory isolation, bounded execution, invalid opcodes and restricted I/O. Guest output is captured through synthetic port E9 only; no guest instruction performs host I/O. This is a CPU interpreter prototype, not a general-purpose VM manager or a security-certified sandbox. No Linux or Windows boot is claimed.
+The input is a read-only raw disk image, 512 bytes through 16 MiB, sector aligned, with signature 55 AA in the first sector. The loader places the first sector at 0000:7C00 and initializes DL to 80h. A minimal synthetic BIOS exposes disk reads and teletype output, not a full PC firmware. Tests exercise register operations, arithmetic flags, conditional branches, call/return, 20-bit segmented memory, memory isolation, bounded execution, invalid opcodes and restricted I/O. Guest debug output uses synthetic port E9; BIOS video and keyboard use private virtual device state; no guest instruction performs host I/O. This is a CPU interpreter prototype, not a general-purpose VM manager or a security-certified sandbox. No Linux or Windows boot is claimed.
 
 ## Architecture and next milestones
 
@@ -18,7 +18,7 @@ The input is a read-only raw disk image, 512 bytes through 16 MiB, sector aligne
 2. Original guest address-space isolation, virtual timers, PCI, virtual disk and network devices; VirtIO-compatible interfaces implemented by NovaCloud (standard guest drivers may be used).
 3. Firmware/boot, block storage, device discovery, display framebuffer and authenticated console; validate a minimal Linux guest before attempting Windows.
 4. VM lifecycle, resource limits, snapshots and backups, multi-tenant isolation and production readiness.
-5. Optional hardware-assisted native engine using direct Intel VMX / AMD SVM on dedicated physical hosts with a NovaCloud-owned kernel/hypervisor. This is a separate privileged development effort; ordinary Linux userspace in a LightNAS container cannot directly execute those privileged instructions. Do not add QEMU/KVM as dependencies.
+5. Optional hardware-assisted native engine using direct Intel VMX / AMD SVM on dedicated physical hosts with a NovaCloud-owned kernel/hypervisor. This is a separate privileged development effort; ordinary containerized Linux userspace cannot directly execute those privileged instructions. Do not add QEMU/KVM as dependencies.
 
 The legacy local-lab QEMU agent is not the original engine and is not installed by default. Never erase pre-existing VM disks or modify the host network during migration.
 
@@ -32,3 +32,7 @@ The original decoder now implements 16-bit ModR/M effective addresses (including
 The interpreter can load a second-stage bootloader via synthetic BIOS INT 13h CHS reads and extended LBA reads (EDD detection and 16-byte address packets). The image is caller-owned and immutable; the CLI loads a bounded raw image into memory. Guest reads are validated for drive, count, image bounds, segment and DMA boundaries before copying. Unsupported disk operations return carry set, including all writes. INT 10h teletype captures bounded output without accessing host devices. The CPU now supports all short conditional branches, far immediate jumps, carry/interrupt flag operations and PUSHF/POPF. Interrupt flags are stored but asynchronous interrupts are not delivered yet.
 
 The essential smoke test executes real guest bytes in two sectors, verifying stage 1 loads stage 2 and stage 2 emits text. It also checks EDD addressing and rejected invalid disk accesses. This is not yet general BIOS/UEFI, ISO boot, persistent virtual storage, Linux or Windows support.
+
+### Native console device
+
+The guest has an original 80×25 text display mapped to B800:0000 (two bytes per cell, glyph and color attribute). BIOS INT 10h implements mode 3 reset, cursor set/query, mode query and teletype, including wrapping and scrolling. A host adapter can copy the current cells and cursor through `nova_console_snapshot` and enqueue BIOS scan/ASCII words via `nova_console_key`. INT 16h reads or peeks at the bounded input queue; an empty blocking read returns `NOVA_WAIT_INPUT` with the guest IP restored so execution can safely resume. All operations use per-VM state; the host must serialize input/snapshot calls with execution. There are no host keyboard or display device accesses. This is the native text-console foundation, not yet a graphics adapter, remote console server, VNC protocol implementation or dynamic-resolution desktop.

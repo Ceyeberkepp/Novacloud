@@ -7,10 +7,15 @@
 #define NOVA_RAM_SIZE (1u << 20)
 #define NOVA_BOOT_ADDRESS 0x7c00u
 #define NOVA_OUTPUT_SIZE 4096u
+#define NOVA_TEXT_COLS 80u
+#define NOVA_TEXT_ROWS 25u
+#define NOVA_TEXT_BYTES (NOVA_TEXT_COLS * NOVA_TEXT_ROWS * 2u)
+#define NOVA_TEXT_ADDRESS 0xb8000u
+#define NOVA_KEY_CAPACITY 32u
 #define NOVA_MAX_DISK_SIZE (16u * 1024u * 1024u)
 enum nova_reg { NOVA_AX, NOVA_CX, NOVA_DX, NOVA_BX, NOVA_SP, NOVA_BP, NOVA_SI, NOVA_DI };
 enum nova_segment { NOVA_ES, NOVA_CS, NOVA_SS, NOVA_DS };
-enum nova_result { NOVA_HALTED, NOVA_BUDGET, NOVA_UNSUPPORTED, NOVA_IO_FAULT, NOVA_OUTPUT_FULL };
+enum nova_result { NOVA_HALTED, NOVA_BUDGET, NOVA_UNSUPPORTED, NOVA_IO_FAULT, NOVA_OUTPUT_FULL, NOVA_WAIT_INPUT };
 typedef struct {
     uint8_t ram[NOVA_RAM_SIZE];
     uint16_t regs[8], seg[4], ip, flags;
@@ -19,11 +24,21 @@ typedef struct {
     uint64_t instructions;
     uint8_t fault_opcode;
     bool halted;
+    uint8_t cursor_row, cursor_col;
+    uint16_t keys[NOVA_KEY_CAPACITY];
+    size_t key_head, key_count;
     // Borrowed immutable image; caller keeps it alive until the VM is reset.
     const uint8_t *disk;
     size_t disk_len;
 } nova_vm;
 
+// Host-side console API; serialize calls with nova_run. Cells alternate glyph/attribute.
+typedef struct {
+    uint8_t cells[NOVA_TEXT_BYTES];
+    uint8_t cursor_row, cursor_col;
+} nova_text_screen;
+void nova_console_snapshot(const nova_vm *vm, nova_text_screen *screen);
+bool nova_console_key(nova_vm *vm, uint16_t bios_key);
 void nova_reset(nova_vm *vm);
 bool nova_load_boot_sector(nova_vm *vm, const uint8_t *sector, size_t len);
 bool nova_load_disk_image(nova_vm *vm, const uint8_t *image, size_t len);
