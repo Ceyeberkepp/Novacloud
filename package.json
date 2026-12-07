@@ -28,7 +28,6 @@
     "express-session": "^1.18.2",
     "pg": "^8.16.3",
     "motion": "^12.23.24",
-    "@novnc/novnc": "1.7.0",
     "ws": "^8.18.3"
   },
   "devDependencies": {

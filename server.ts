@@ -13,8 +13,10 @@ import { WebSocketServer, createWebSocketStream } from 'ws';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { OriginalCompute } from './server/originalCompute.cjs';
 
 dotenv.config();
+const originalCompute = new OriginalCompute();
 
 if (!process.env.DATABASE_URL || !process.env.SESSION_SECRET) {
   throw new Error('DATABASE_URL and SESSION_SECRET must be set');
@@ -364,23 +366,34 @@ function mapNativeVm(vm: any) {
   };
 }
 app.get('/api/native/compute', requireNovaAdmin, async (_req,res) => {
-  try { const [host,images,instances]=await Promise.all([nativeRequest('/v1/host'),nativeRequest('/v1/images'),nativeRequest('/v1/instances')]);res.json({host,images,instances:instances.map(mapNativeVm)}); }
+  try { if(originalCompute.configured())return res.json(originalCompute.list()); const [host,images,instances]=await Promise.all([nativeRequest('/v1/host'),nativeRequest('/v1/images'),nativeRequest('/v1/instances')]);res.json({host,images,instances:instances.map(mapNativeVm)}); }
   catch(e) {res.status(503).json({error:e instanceof Error?e.message:'Agent unavailable'});}
 });
 app.post('/api/native/compute', requireNovaAdmin, async (req,res)=>{
-  try {res.status(201).json(mapNativeVm(await nativeRequest('/v1/instances','POST',req.body)));}
+  try {if(originalCompute.configured())return res.status(201).json(originalCompute.create(req.body));res.status(201).json(mapNativeVm(await nativeRequest('/v1/instances','POST',req.body)));}
   catch(e){res.status(409).json({error:e instanceof Error?e.message:'Creation failed'});}
 });
 app.post('/api/native/compute/:id/action',requireNovaAdmin,async(req,res)=>{
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(req.params.id)||!['start','stop','restart','delete'].includes(req.body?.action))return res.status(400).json({error:'Invalid action'});
   if(req.body.action==='delete' && typeof req.body.confirmName!=='string')return res.status(400).json({error:'Confirm the VM name'});
   try {
+    if(originalCompute.configured())return res.json(await originalCompute.action(req.params.id,req.body.action,req.body.confirmName));
     const result=await nativeRequest('/v1/instances/'+req.params.id+'/action','POST',{action:req.body.action,confirmName:req.body.confirmName});
     res.json(req.body.action==='delete'?result:mapNativeVm(result));
   }
   catch(e){res.status(409).json({error:e instanceof Error?e.message:'Action failed'});}
 });
 
+// Original VM console: authenticated, same-origin requests, no VNC or external compute engine.
+app.get('/api/native/compute/:id/frame',requireNovaAdmin,(req,res)=>{
+  try {res.set('Cache-Control','no-store').json(originalCompute.frame(req.params.id));}
+  catch{res.status(409).json({error:'Original VM console unavailable'});}
+});
+app.post('/api/native/compute/:id/key',requireNovaAdmin,async(req,res)=>{
+  if(req.get('origin')!==req.protocol+'://'+req.get('host'))return res.status(403).json({error:'Invalid origin'});
+  try{await originalCompute.key(req.params.id,req.body?.key);res.json({ok:true});}
+  catch{res.status(409).json({error:'Keyboard unavailable or queue full'});}
+});
 // Single-use console tickets are scoped to a running VM, session and browser origin.
 const consoleTickets = new Map<string, { vm: string; user: string; sid: string; origin: string; expires: number }>();
 const consoleId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -464,7 +477,10 @@ app.get('/api/dashboard', requireAuth, async (_req, res) => {
   const byType = (type: string) => resources.rows.filter((row) => row.type === type).map((row) => ({ id: row.id, ...row.data }));
   let nativeVms: any[] = [];
   let nativeComputeError: string | null = null;
-  if (process.env.NOVA_LEGACY_COMPUTE === 'true' && process.env.NOVA_AGENT_TOKEN && await isNovaAdmin(_req)) {
+  if (originalCompute.configured() && await isNovaAdmin(_req)) {
+    try {nativeVms=originalCompute.list().instances;}
+    catch {nativeComputeError='Original NovaCloud engine unavailable';}
+  } else if (process.env.NOVA_LEGACY_COMPUTE === 'true' && process.env.NOVA_AGENT_TOKEN && await isNovaAdmin(_req)) {
     try {nativeVms=(await nativeRequest('/v1/instances')).map(mapNativeVm);}
     catch {nativeComputeError='Native agent unavailable; VM state is unknown';}
   }
@@ -549,6 +565,9 @@ async function startServer() {
     app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
   }
   const server = app.listen(port, '127.0.0.1', () => console.log(`Cyverax Nova listening on http://127.0.0.1:${port}`));
+  server.on('close',()=>originalCompute.close());
+  process.once('SIGTERM',()=>{originalCompute.close();server.close(()=>process.exit(0));});
+  process.once('SIGINT',()=>{originalCompute.close();server.close(()=>process.exit(0));});
   installConsoleRelay(server);
 }
 

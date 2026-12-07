@@ -1,21 +1,35 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Maximize, Minimize, RefreshCw, Terminal, Clipboard } from 'lucide-react';
+import { Maximize, Minimize, RefreshCw, Clipboard } from 'lucide-react';
 
-type ConsoleClient = EventTarget & {
-  disconnect(): void;
-  scaleViewport: boolean;
-  resizeSession: boolean;
-  focus(): void;
-  sendCtrlAltDel(): void;
-  clipboardPasteFrom(text: string): void;
-};
+const palette=['#000000','#0000aa','#00aa00','#00aaaa','#aa0000','#aa00aa','#aa5500','#aaaaaa','#555555','#5555ff','#55ff55','#55ffff','#ff5555','#ff55ff','#ffff55','#ffffff'];
+type Frame={row:number;col:number;cells:string};
+function draw(canvas:HTMLCanvasElement,frame:Frame){
+  if(!/^[0-9a-f]{8000}$/.test(frame.cells))return;
+  const ctx=canvas.getContext('2d');if(!ctx)return;
+  ctx.font='16px monospace';ctx.textBaseline='top';
+  for(let i=0;i<2000;i++){
+    const ch=parseInt(frame.cells.slice(i*4,i*4+2),16),attr=parseInt(frame.cells.slice(i*4+2,i*4+4),16);
+    const x=(i%80)*10,y=Math.floor(i/80)*20;
+    ctx.fillStyle=palette[(attr>>4)&7];ctx.fillRect(x,y,10,20);
+    ctx.fillStyle=palette[attr&15];
+    if(ch>=32&&ch<=126)ctx.fillText(String.fromCharCode(ch),x,y);
+    else if(ch>126)ctx.fillText('·',x,y);
+  }
+  ctx.fillStyle='#aaaaaa';ctx.fillRect(frame.col*10,frame.row*20+18,10,2);
+}
+function biosKey(key:string){
+  const scan:Record<string,number>={Enter:0x1c0d,Backspace:0x0e08,Tab:0x0f09,Escape:0x011b,ArrowUp:0x4800,ArrowDown:0x5000,ArrowLeft:0x4b00,ArrowRight:0x4d00,Delete:0x5300};
+  return scan[key]??(key.length===1&&key.charCodeAt(0)>=32&&key.charCodeAt(0)<=126?key.charCodeAt(0):0);
+}
 export function NativeVmConsole({ id, running, name }: { id: string; running: boolean; name: string }) {
   const panel = useRef<HTMLDivElement>(null);
-  const screen = useRef<HTMLDivElement>(null);
-  const client = useRef<ConsoleClient | null>(null);
+  const screen = useRef<HTMLCanvasElement>(null);
+  const sending = useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState('Disconnected');
   const [connected, setConnected] = useState(false);
+  const [booting,setBooting]=useState(false);
+  const [frame,setFrame]=useState<Frame|null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [notice, setNotice] = useState('');
   const [expanded, setExpanded] = useState(false);
@@ -26,38 +40,34 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
     return () => document.removeEventListener('fullscreenchange',change);
   }, []);
 
-  useEffect(() => {
-    let disposed = false;
-    const abort = new AbortController();
-    let rfb: ConsoleClient | null = null;
-    setConnected(false);
-    setNotice('');
-    if (!running) {setStatus('Start the VM to open its console');return;}
+  useEffect(()=>{
+    let disposed=false;let timer:ReturnType<typeof setTimeout>|undefined;
+    const abort=new AbortController();setConnected(false);setFrame(null);setBooting(running);setNotice('');
+    if(!running){setStatus('Start the VM to open its console');return;}
     setStatus('Connecting…');
-    (async () => {
-      try {
-        const { default: RFB } = await import('@novnc/novnc');
-        if (disposed) return;
-        const response = await fetch('/api/native/compute/'+encodeURIComponent(id)+'/console-ticket',{
-          method:'POST', credentials:'same-origin', signal:abort.signal
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Console unavailable');
-        if (disposed || !screen.current) return;
-        const url = new URL('/api/native/console/'+result.ticket,location.href);
-        url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        rfb = new RFB(screen.current,url.toString()) as ConsoleClient;
-        client.current=rfb;
-        rfb.scaleViewport=true;
-        rfb.resizeSession=true;
-        rfb.addEventListener('connect',()=>{if(!disposed){setConnected(true);setStatus('Connected');rfb?.focus();}});
-        rfb.addEventListener('disconnect',()=>{if(!disposed){setConnected(false);setStatus('Disconnected — reconnect to retry');}});
-        rfb.addEventListener('securityfailure',()=>{if(!disposed){setConnected(false);setStatus('Console security negotiation failed');}});
-      } catch(e) {if(!disposed){setStatus(e instanceof Error?e.message:'Connection failed');}}
-    })();
-    return () => {disposed=true;abort.abort();rfb?.disconnect();client.current=null;};
+    const tick=async()=>{
+      try{
+        const response=await fetch('/api/native/compute/'+encodeURIComponent(id)+'/frame',{credentials:'same-origin',cache:'no-store',signal:abort.signal});
+        const result=await response.json();
+        if(!response.ok)throw new Error(result.error||'Console unavailable');
+        if(disposed)return;
+        setStatus(result.state);setConnected(true);setBooting(result.state==='Booting');setFrame(result.frame);
+      }catch(e){if(!disposed){setConnected(false);setBooting(false);setStatus(e instanceof Error?e.message:'Connection failed');}}
+      finally{if(!disposed)timer=setTimeout(tick,250);}
+    };void tick();
+    return()=>{disposed=true;abort.abort();clearTimeout(timer);};
   },[id,running,attempt]);
-
+  useEffect(()=>{if(frame&&screen.current)draw(screen.current,frame);},[frame,booting]);
+  const sendKey=async(key:number)=>{
+    const response=await fetch('/api/native/compute/'+encodeURIComponent(id)+'/key',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({key})});
+    if(!response.ok)throw new Error('Keyboard unavailable or queue full');
+  };
+  const keyboard=async(e:React.KeyboardEvent)=>{
+    if(!connected||booting||e.ctrlKey||e.altKey||e.metaKey)return;
+    const key=biosKey(e.key);if(!key)return;e.preventDefault();
+    if(sending.current)return;sending.current=true;
+    try{await sendKey(key);}catch(e){setNotice(e instanceof Error?e.message:'Keyboard unavailable');}finally{sending.current=false;}
+  };
   const toggleFull = async () => {
     setNotice('');
     if(document.fullscreenElement === panel.current) {await document.exitFullscreen().catch(()=>setNotice('Unable to exit fullscreen'));return;}
@@ -68,27 +78,30 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
     } catch {setExpanded(true);}
   };
   const paste = async () => {
-    try {const value=await navigator.clipboard.readText();client.current?.clipboardPasteFrom(value);setNotice('Clipboard sent to guest');}
-    catch {setNotice('Clipboard access unavailable in this browser');}
+    if(sending.current)return;sending.current=true;
+    try {const value=await navigator.clipboard.readText();const keys=Array.from(value.slice(0,32)).map(c=>biosKey(c==='\n'?'Enter':c)).filter(Boolean);for(const key of keys)await sendKey(key);setNotice('Sent up to 32 supported characters to guest');}
+    catch {setNotice('Clipboard or guest keyboard unavailable');} finally {sending.current=false;}
   };
   return (
     <div ref={panel} data-nova-console className={`rounded-xl border border-slate-800 bg-slate-950 text-slate-200 flex flex-col overflow-hidden ${expanded?'fixed inset-0 z-[100] rounded-none':''} ${fullscreen?'h-screen':''}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 p-3 border-b border-slate-800">
         <div className="flex items-center gap-2 text-xs font-semibold">
-          <Terminal className="w-4 h-4 text-cyan-400" />
+          <img src="/novacloud-console-logo.svg" alt="NovaCloud" className="w-16 h-6 object-contain" />
           <span>NovaCloud Console · {name}</span>
           <span className={connected?'text-emerald-400':'text-slate-400'} role="status">{status}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button disabled={!running} onClick={()=>setAttempt(n=>n+1)} className="px-2 py-1 border border-slate-700 rounded flex gap-1 items-center disabled:opacity-40"><RefreshCw size={14}/> Reconnect</button>
-          <button disabled={!connected} onClick={()=>client.current?.sendCtrlAltDel()} className="px-2 py-1 border border-slate-700 rounded disabled:opacity-40">Ctrl+Alt+Del</button>
-          <button disabled={!connected} onClick={paste} className="px-2 py-1 border border-slate-700 rounded flex gap-1 items-center disabled:opacity-40"><Clipboard size={14}/> Paste</button>
+          <button disabled title="Not supported by the current native keyboard device" className="px-2 py-1 border border-slate-700 rounded disabled:opacity-40">Ctrl+Alt+Del</button>
+          <button disabled={!connected||booting} onClick={paste} className="px-2 py-1 border border-slate-700 rounded flex gap-1 items-center disabled:opacity-40"><Clipboard size={14}/> Paste</button>
           <button onClick={toggleFull} className="px-2 py-1 border border-slate-700 rounded flex gap-1 items-center">{fullscreen||expanded?<Minimize size={14}/>:<Maximize size={14}/>} {fullscreen||expanded?'Exit fullscreen':'Fullscreen'}</button>
         </div>
       </div>
-      <div ref={screen} className={`bg-black w-full min-h-0 overflow-hidden ${fullscreen||expanded?'flex-1':'h-[60vh]'}`} />
+      <div tabIndex={0} onKeyDown={keyboard} aria-label="NovaCloud guest console" className={`relative bg-black w-full min-h-0 overflow-hidden flex items-center justify-center ${fullscreen||expanded?'flex-1':'h-[60vh]'}`}>
+        {(booting||!frame)?<div className="flex flex-col items-center gap-4"><img src="/novacloud-console-logo.svg" alt="NovaCloud" className="w-64 max-w-[80%]"/><span className="text-slate-400 text-xs">{booting?'Starting virtual machine…':status}</span></div>:<canvas ref={screen} width={800} height={500} className="w-full h-full object-contain" />}
+      </div>
       <div className="px-3 py-2 text-[11px] text-slate-400 border-t border-slate-800">
-        {notice || 'Automatic guest resize when supported; otherwise the display scales to fit the available screen.'}
+        {notice || 'Native text display scales to fit the available screen. Guest graphics and resolution negotiation are not yet supported.'}
       </div>
     </div>
   );

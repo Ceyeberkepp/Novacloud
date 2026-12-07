@@ -236,14 +236,19 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
       {nativeForm && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
         <form onSubmit={createNative} className={`w-full max-w-md rounded-xl border p-5 space-y-3 shadow-xl ${isLight?'bg-white border-slate-200 text-slate-900':'bg-slate-900 border-slate-700 text-slate-100'}`}>
           <h2 className="font-semibold">Launch Instance</h2>
-          <p className="text-xs text-slate-400">Original NovaCloud virtualization is under development. The legacy lab backend is disabled unless explicitly enabled.</p>
+          <p className="text-xs text-slate-400">Original NovaCloud virtualization is under development. Native mode currently runs raw real-mode boot images.</p>
           {nativeError && <p role="alert" className="text-sm text-red-500">{nativeError}</p>}
           {nativeOptions && <><p className="text-xs text-slate-400">Acceleration: {nativeOptions.host.acceleration}</p>
             <label className="block text-xs">Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,62}" className="block w-full rounded border p-2 bg-transparent" /></label>
-            <label className="block text-xs">vCPU<input name="vcpu" type="number" min="1" max="32" defaultValue="2" required className="block w-full rounded border p-2 bg-transparent" /></label>
-            <label className="block text-xs">RAM (MiB)<input name="memoryMb" type="number" min="512" max="65536" defaultValue="2048" required className="block w-full rounded border p-2 bg-transparent" /></label>
-            <label className="block text-xs">Disk (GiB)<input name="diskGb" type="number" min="4" max="512" defaultValue="16" required className="block w-full rounded border p-2 bg-transparent" /></label>
-            <label className="block text-xs">Installation ISO<select name="iso" className={`block w-full rounded border p-2 ${isLight?'bg-white':'bg-slate-900'}`}><option value="">Blank disk</option>{nativeOptions.images.map(image=><option key={image} value={image}>{image}</option>)}</select></label>
+            {nativeOptions.host.acceleration==='nova-interpreter'?<>
+              <input type="hidden" name="vcpu" value="1"/><input type="hidden" name="memoryMb" value="1"/><input type="hidden" name="diskGb" value="0"/>
+              <p className="text-xs text-slate-400">1 vCPU · 1 MiB RAM · read-only raw boot disk</p>
+            </>:<>
+              <label className="block text-xs">vCPU<input name="vcpu" type="number" min="1" max="32" defaultValue="2" required className="block w-full rounded border p-2 bg-transparent" /></label>
+              <label className="block text-xs">RAM (MiB)<input name="memoryMb" type="number" min="512" max="65536" defaultValue="2048" required className="block w-full rounded border p-2 bg-transparent" /></label>
+              <label className="block text-xs">Disk (GiB)<input name="diskGb" type="number" min="4" max="512" defaultValue="16" required className="block w-full rounded border p-2 bg-transparent" /></label>
+            </>}
+            <label className="block text-xs">{nativeOptions.host.acceleration==='nova-interpreter'?'Raw boot image':'Installation ISO'}<select name="iso" required={nativeOptions.host.acceleration==='nova-interpreter'} className={`block w-full rounded border p-2 ${isLight?'bg-white':'bg-slate-900'}`}><option value="">{nativeOptions.host.acceleration==='nova-interpreter'?'Select a raw image':'Blank disk'}</option>{nativeOptions.images.map(image=><option key={image} value={image}>{image}</option>)}</select></label>
           </>}
           <div className="flex justify-end gap-2"><button type="button" disabled={nativeBusy} onClick={()=>setNativeForm(false)} className="px-3 py-2 text-xs rounded border">Cancel</button><button disabled={!nativeOptions||nativeBusy} type="submit" className="px-3 py-2 text-xs rounded bg-cyan-500 text-slate-950 font-semibold disabled:opacity-50">{nativeBusy?'Creating…':'Create VM'}</button></div>
         </form>
