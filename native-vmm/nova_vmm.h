@@ -34,6 +34,8 @@ typedef struct {
     uint8_t cursor_row, cursor_col;
     uint8_t video_mode, dac_index, dac_component;
     uint8_t palette[NOVA_PALETTE_BYTES];
+    uint16_t mouse_x,mouse_y,mouse_min_x,mouse_max_x,mouse_min_y,mouse_max_y;
+    uint8_t mouse_buttons;
     uint16_t keys[NOVA_KEY_CAPACITY];
     size_t key_head, key_count;
     // Borrowed image; caller must keep separate storage alive until reset.
@@ -58,6 +60,8 @@ typedef struct {
 } nova_graphics_screen;
 bool nova_console_graphics_snapshot(const nova_vm *vm, nova_graphics_screen *screen);
 bool nova_console_key(nova_vm *vm, uint16_t bios_key);
+// Host pointer coordinates are normalized to 0..65535, button mask left/right/middle.
+bool nova_console_pointer(nova_vm *vm, unsigned x, unsigned y, unsigned buttons);
 void nova_reset(nova_vm *vm);
 bool nova_load_boot_sector(nova_vm *vm, const uint8_t *sector, size_t len);
 bool nova_load_disk_image(nova_vm *vm, const uint8_t *image, size_t len);

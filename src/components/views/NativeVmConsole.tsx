@@ -39,6 +39,8 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
   const panel = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLCanvasElement>(null);
   const sending = useRef(false);
+  const pointerQueue=useRef<{id:string;x:number;y:number;buttons:number}[]>([]);
+  const pointerSending=useRef(false);
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState('Disconnected');
   const [connected, setConnected] = useState(false);
@@ -82,6 +84,30 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
     if(sending.current)return;sending.current=true;
     try{await sendKey(key);}catch(e){setNotice(e instanceof Error?e.message:'Keyboard unavailable');}finally{sending.current=false;}
   };
+  useEffect(()=>()=>{pointerQueue.current=[];},[id]);
+  const pointer=async(e:React.PointerEvent<HTMLCanvasElement>,release=false)=>{
+    if(!connected||booting||frame?.mode!=='graphics')return;
+    const canvas=e.currentTarget,r=canvas.getBoundingClientRect();
+    const scale=Math.min(r.width/canvas.width,r.height/canvas.height);
+    if(scale<=0)return;
+    const w=canvas.width*scale,h=canvas.height*scale;
+    const normalized=(p:number,start:number,size:number)=>Math.round(Math.max(0,Math.min(1,(p-start)/size))*65535);
+    const item={id,x:normalized(e.clientX,r.left+(r.width-w)/2,w),y:normalized(e.clientY,r.top+(r.height-h)/2,h),buttons:release?0:e.buttons&7};
+    const queue=pointerQueue.current,last=queue[queue.length-1];
+    if(last&&last.id===id&&last.buttons===item.buttons)queue[queue.length-1]=item;
+    else{if(queue.length>=32)queue.shift();queue.push(item);}
+    if(pointerSending.current)return;
+    pointerSending.current=true;
+    try{
+      while(pointerQueue.current.length){
+        const p=pointerQueue.current.shift()!;
+        const res=await fetch('/api/native/compute/'+encodeURIComponent(p.id)+'/pointer',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({x:p.x,y:p.y,buttons:p.buttons})});
+        if(!res.ok)throw new Error('Guest mouse unavailable');
+        await new Promise(resolve=>setTimeout(resolve,40));
+      }
+    }catch{pointerQueue.current=[];setNotice('Guest mouse unavailable');}
+    finally{pointerSending.current=false;}
+  };
   const toggleFull = async () => {
     setNotice('');
     if(document.fullscreenElement === panel.current) {await document.exitFullscreen().catch(()=>setNotice('Unable to exit fullscreen'));return;}
@@ -112,7 +138,7 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
         </div>
       </div>
       <div tabIndex={0} onKeyDown={keyboard} aria-label="NovaCloud guest console" className={`relative bg-black w-full min-h-0 overflow-hidden flex items-center justify-center ${fullscreen||expanded?'flex-1':'h-[60vh]'}`}>
-        {(booting||!frame)?<div className="flex flex-col items-center gap-4"><img src="/novacloud-console-logo.svg" alt="NovaCloud" className="w-64 max-w-[80%]"/><span className="text-slate-400 text-xs">{booting?'Starting virtual machine…':status}</span></div>:<canvas ref={screen} width={frame.mode==='graphics'?320:800} height={frame.mode==='graphics'?200:500} className="w-full h-full object-contain" style={{imageRendering:frame.mode==='graphics'?'pixelated':'auto'}} />}
+        {(booting||!frame)?<div className="flex flex-col items-center gap-4"><img src="/novacloud-console-logo.svg" alt="NovaCloud" className="w-64 max-w-[80%]"/><span className="text-slate-400 text-xs">{booting?'Starting virtual machine…':status}</span></div>:<canvas ref={screen} width={frame.mode==='graphics'?320:800} height={frame.mode==='graphics'?200:500} className="w-full h-full object-contain" style={{imageRendering:frame.mode==='graphics'?'pixelated':'auto',touchAction:frame.mode==='graphics'?'none':'auto'}} onPointerMove={e=>void pointer(e)} onPointerDown={e=>{if(frame.mode==='graphics'){e.currentTarget.setPointerCapture(e.pointerId);e.currentTarget.parentElement?.focus();void pointer(e);}}} onPointerUp={e=>void pointer(e)} onPointerCancel={e=>void pointer(e,true)} onLostPointerCapture={e=>void pointer(e,true)} onContextMenu={e=>{if(frame.mode==='graphics')e.preventDefault();}} />}
       </div>
       <div className="px-3 py-2 text-[11px] text-slate-400 border-t border-slate-800">
         {notice || 'Native text and VGA graphics scale to fit the available screen. High-resolution guest modes are not yet supported.'}

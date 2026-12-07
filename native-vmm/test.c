@@ -340,6 +340,18 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0x2813);
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0003;
     assert(nova_run(v,1)==NOVA_BUDGET&&v->video_mode==3&&!nova_console_graphics_snapshot(v,&gs));
-    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette and resumable keyboard input.");
+    // Mouse BIOS observes only this VM's host-supplied pointer state.
+    const uint8_t mouse[]={0xcd,0x33,0xf4};
+    load(v,mouse,sizeof(mouse));
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0xffff&&v->regs[NOVA_BX]==3);
+    assert(nova_console_pointer(v,65535,65535,3)&&!nova_console_pointer(v,65536,0,0));
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=3;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_BX]==3&&v->regs[NOVA_CX]==639&&v->regs[NOVA_DX]==199);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=7;v->regs[NOVA_CX]=10;v->regs[NOVA_DX]=109;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->mouse_x==109);
+    assert(nova_console_pointer(v,0,0,0)&&v->mouse_x==10&&v->mouse_y==0&&other->mouse_buttons==0);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=7;v->regs[NOVA_CX]=100;v->regs[NOVA_DX]=2;
+    assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->mouse_min_x==10&&v->mouse_max_x==109);
+    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }

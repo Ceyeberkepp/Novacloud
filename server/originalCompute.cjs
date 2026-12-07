@@ -157,6 +157,12 @@ class OriginalCompute {
     if(await worker.command('key '+key)!=='OK key')throw new Error('VM keyboard queue full');
     if(v.generation===generation&&v.state==='Waiting for input')v.state='Running';
   }
+  async pointer(id,x,y,buttons){
+    const v=this.get(id);
+    if(![x,y,buttons].every(Number.isInteger)||x<0||x>65535||y<0||y>65535||buttons<0||buttons>7||
+       !v.worker||v.worker.dead||v.state==='Booting')throw new Error('VM pointer unavailable');
+    if(await v.worker.command('pointer '+x+' '+y+' '+buttons)!=='OK pointer')throw new Error('VM pointer rejected');
+  }
   close(){for(const v of this.instances.values())this.stop(v);}
 }
 module.exports={OriginalCompute};

@@ -66,3 +66,7 @@ Build the worker with `make -C native-vmm`. Run NovaCloud as a non-root service 
 ### Original indexed graphics device
 
 BIOS INT 10h supports text mode 03h and VGA-compatible linear mode 13h (320×200 indexed pixels). The guest writes video memory at A000:0000 or uses bounded BIOS pixel reads/writes. DAC ports 03C8h/03C9h select and update RGB palette entries, using 6-bit components, without host I/O. The default palette is an original deterministic 256-color palette; it is not a claim of complete VGA emulation. The worker `screen` response is either `SCREEN row col cells` or `GRAPHICS 320 200 palette pixels` (768 and 64000 bytes encoded as hex). The native browser renders both mode types and scales to fit without changing the guest mode. Unsupported modes and out-of-range pixel coordinates fail explicitly. Full VGA hardware, graphics-mode BIOS text, mouse and high-resolution guest devices remain unfinished.
+
+### Native mouse input
+
+The virtual machine now accepts normalized absolute pointer positions and a three-button bitmask via the worker's `pointer x y buttons` command. BIOS INT 33h exposes initialization, position/button queries, guest position changes and configurable horizontal/vertical bounds. Browser pointer events are converted to the active framebuffer’s coordinates, including letterboxing; input is authenticated and bounded. The guest must poll the mouse service or render its own cursor. BIOS cursor drawing, relative motion and hardware PS/2 interrupts are not implemented yet.

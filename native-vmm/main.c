@@ -64,6 +64,15 @@ static int console_loop(nova_vm *vm){
             enum nova_result result=nova_run(vm,value);
             printf("STATE %d %" PRIu64 " %04x:%04x %02x\n",(int)result,vm->instructions,
                 (unsigned)vm->seg[NOVA_CS],(unsigned)vm->ip,(unsigned)vm->fault_opcode);
+        }else if(!strncmp(line,"pointer ",8)){
+            uint64_t x,y,buttons;char *a=line+8,*b=strchr(a,' '),*c=b?strchr(b+1,' '):NULL;
+            if(!b||!c)puts("ERROR pointer");
+            else{
+                *b++=0;*c++=0;
+                if(!number(a,10,65535,&x)||!number(b,10,65535,&y)||!number(c,10,7,&buttons)||
+                   !nova_console_pointer(vm,(unsigned)x,(unsigned)y,(unsigned)buttons))puts("ERROR pointer");
+                else puts("OK pointer");
+            }
         }else if(!strncmp(line,"key ",4)&&number(line+4,0,65535,&value)&&value){
             puts(nova_console_key(vm,(uint16_t)value)?"OK key":"ERROR queue-full");
         }else puts("ERROR command");

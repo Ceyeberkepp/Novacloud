@@ -394,6 +394,11 @@ app.post('/api/native/compute/:id/key',requireNovaAdmin,async(req,res)=>{
   try{await originalCompute.key(req.params.id,req.body?.key);res.json({ok:true});}
   catch{res.status(409).json({error:'Keyboard unavailable or queue full'});}
 });
+app.post('/api/native/compute/:id/pointer',requireNovaAdmin,async(req,res)=>{
+  if(req.get('origin')!==req.protocol+'://'+req.get('host'))return res.status(403).json({error:'Invalid origin'});
+  try{await originalCompute.pointer(req.params.id,req.body?.x,req.body?.y,req.body?.buttons);res.json({ok:true});}
+  catch{res.status(409).json({error:'VM pointer unavailable'});}
+});
 // Single-use console tickets are scoped to a running VM, session and browser origin.
 const consoleTickets = new Map<string, { vm: string; user: string; sid: string; origin: string; expires: number }>();
 const consoleId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

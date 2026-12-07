@@ -58,8 +58,18 @@ bool nova_console_key(nova_vm *v,uint16_t key){
     size_t tail=(v->key_head+v->key_count)%NOVA_KEY_CAPACITY;
     v->keys[tail]=key;v->key_count++;return true;
 }
+static void mouse_reset(nova_vm *v){
+    v->mouse_min_x=0;v->mouse_max_x=639;v->mouse_min_y=0;v->mouse_max_y=199;
+    v->mouse_x=320;v->mouse_y=100;v->mouse_buttons=0;
+}
+bool nova_console_pointer(nova_vm *v,unsigned x,unsigned y,unsigned buttons){
+    if(x>65535u||y>65535u||buttons>7u)return false;
+    v->mouse_x=(uint16_t)(v->mouse_min_x+(uint32_t)x*(v->mouse_max_x-v->mouse_min_x)/65535u);
+    v->mouse_y=(uint16_t)(v->mouse_min_y+(uint32_t)y*(v->mouse_max_y-v->mouse_min_y)/65535u);
+    v->mouse_buttons=(uint8_t)buttons;return true;
+}
 void nova_reset(nova_vm *v) {
-    memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;v->video_mode=3;text_clear(v);palette_reset(v);
+    memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;v->video_mode=3;text_clear(v);palette_reset(v);mouse_reset(v);
 }
 bool nova_load_boot_sector(nova_vm *v,const uint8_t *b,size_t n) {
     if(!b || n!=512 || b[510]!=0x55 || b[511]!=0xaa) return false;
@@ -237,6 +247,27 @@ static enum nova_result video_bios(nova_vm *v){
     }
     return NOVA_UNSUPPORTED;
 }
+static uint16_t clamp16(uint16_t x,uint16_t low,uint16_t high){
+    return x<low?low:x>high?high:x;
+}
+static enum nova_result mouse_bios(nova_vm *v){
+    switch(v->regs[NOVA_AX]){
+    case 0:mouse_reset(v);v->regs[NOVA_AX]=0xffff;v->regs[NOVA_BX]=3;break;
+    case 3:v->regs[NOVA_BX]=v->mouse_buttons;v->regs[NOVA_CX]=v->mouse_x;v->regs[NOVA_DX]=v->mouse_y;break;
+    case 4:
+        v->mouse_x=clamp16(v->regs[NOVA_CX],v->mouse_min_x,v->mouse_max_x);
+        v->mouse_y=clamp16(v->regs[NOVA_DX],v->mouse_min_y,v->mouse_max_y);break;
+    case 7:case 8:{
+        uint16_t low=v->regs[NOVA_CX],high=v->regs[NOVA_DX];
+        if(low>high)return NOVA_UNSUPPORTED;
+        if(v->regs[NOVA_AX]==7){v->mouse_min_x=low;v->mouse_max_x=high;v->mouse_x=clamp16(v->mouse_x,low,high);}
+        else {v->mouse_min_y=low;v->mouse_max_y=high;v->mouse_y=clamp16(v->mouse_y,low,high);}
+        break;
+    }
+    default:return NOVA_UNSUPPORTED;
+    }
+    return NOVA_BUDGET;
+}
 static enum nova_result keyboard_bios(nova_vm *v){
     uint8_t fn=get8(v,4);
     if(fn==0||fn==0x10){
@@ -274,6 +305,7 @@ static bool disk_transfer(nova_vm *v,uint64_t lba,unsigned count,uint16_t seg,ui
 static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x10)return video_bios(v);
     if(irq==0x16)return keyboard_bios(v);
+    if(irq==0x33)return mouse_bios(v);
     if(irq!=0x13)return NOVA_UNSUPPORTED;
     uint8_t fn=get8(v,4);
     if(!v->disk || get8(v,2)!=0x80){set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;}
