@@ -250,6 +250,30 @@ int main(void){
     const uint8_t transfer[]={0x9e,0xf5,0x9f,0xf4};
     load(v,transfer,sizeof(transfer));v->regs[NOVA_AX]=0xff12;v->flags=0x802;
     assert(nova_run(v,4)==NOVA_HALTED&&v->regs[NOVA_AX]==0xd612&&v->flags==0x8d6);
+    // PUSHA saves original SP; POPA ignores the saved SP slot.
+    const uint8_t allregs[]={0x60,0x61,0xf4};
+    load(v,allregs,sizeof(allregs));
+    for(unsigned i=0;i<8;i++)if(i!=NOVA_SP)v->regs[i]=(uint16_t)(0x100+i);
+    v->flags=0x843;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS-16);
+    assert(nova_read8(v,0,NOVA_BOOT_ADDRESS-10)==0&&nova_read8(v,0,NOVA_BOOT_ADDRESS-9)==0x7c);
+    nova_write8(v,0,NOVA_BOOT_ADDRESS-10,0xff);
+    for(unsigned i=0;i<8;i++)if(i!=NOVA_SP)v->regs[i]=0;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS&&v->flags==0x843);
+    for(unsigned i=0;i<8;i++)if(i!=NOVA_SP)assert(v->regs[i]==0x100+i);
+    const uint8_t leave[]={0xc9,0xf4};
+    load(v,leave,sizeof(leave));v->regs[NOVA_BP]=0x8000;v->ram[0x8000]=0x34;v->ram[0x8001]=0x12;
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_BP]==0x1234&&v->regs[NOVA_SP]==0x8002);
+    for(unsigned op=0xe0;op<=0xe3;op++){
+        uint8_t branch[]={(uint8_t)op,2,0xb0,0x55,0xf4};
+        for(unsigned z=0;z<2;z++)for(unsigned cx=0;cx<3;cx++){
+            load(v,branch,sizeof(branch));v->regs[NOVA_CX]=(uint16_t)cx;v->flags=(uint16_t)(2+64*z);
+            unsigned next=op==0xe3?cx:(cx-1u)&65535u;
+            bool take=op==0xe3?cx==0:next!=0&&(op==0xe2||z==(op==0xe1));
+            assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_CX]==next&&v->flags==2+64*z);
+            assert(v->ip==NOVA_BOOT_ADDRESS+(take?4:2));
+        }
+    }
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
     return 0;
 }

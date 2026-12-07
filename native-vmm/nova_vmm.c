@@ -514,7 +514,31 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         }
         case 0xfc:v->flags&=(uint16_t)~DF;break;
         case 0xfd:v->flags|=DF;break;
-        case 0xe2:{int8_t d=(int8_t)fetch8(v);v->regs[NOVA_CX]--;if(v->regs[NOVA_CX])v->ip=(uint16_t)(v->ip+d);break;}
+        case 0xe0:case 0xe1:case 0xe2:case 0xe3:{
+            int8_t d=(int8_t)fetch8(v);
+            bool take;
+            if(op==0xe3)take=v->regs[NOVA_CX]==0;
+            else {
+                v->regs[NOVA_CX]--;
+                take=v->regs[NOVA_CX]!=0 &&
+                    (op==0xe2||((v->flags&ZF)!=0)==(op==0xe1));
+            }
+            if(take)v->ip=(uint16_t)(v->ip+d);
+            break;
+        }
+        case 0x60:{
+            uint16_t sp=v->regs[NOVA_SP];
+            for(unsigned i=0;i<8;i++)push(v,i==NOVA_SP?sp:v->regs[i]);
+            break;
+        }
+        case 0x61:{
+            for(unsigned i=8;i>0;i--){
+                uint16_t value=pop(v);
+                if(i-1!=NOVA_SP)v->regs[i-1]=value;
+            }
+            break;
+        }
+        case 0xc9:v->regs[NOVA_SP]=v->regs[NOVA_BP];v->regs[NOVA_BP]=pop(v);break;
         case 0x0c:case 0x0d:case 0x24:case 0x25:case 0x34:case 0x35:{
             bool word=(op&1)!=0;
             operand acc={.reg=true,.index=NOVA_AX};
