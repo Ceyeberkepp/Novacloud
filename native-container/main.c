@@ -7,6 +7,7 @@
 #include <linux/seccomp.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -44,10 +45,15 @@ static void root_check(const char *root,uid_t uid){
     if(!S_ISREG(st.st_mode)||st.st_uid!=uid||(st.st_mode&0022)){errno=EPERM;die("invalid rootfs marker");}
     if(close(marker)<0||close(fd)<0)die("close rootfs");
 }
-static void limits(void){
+typedef struct {
+    unsigned memory_mib,cpu_seconds,wall_seconds,file_mib,fds;
+} run_config;
+static const run_config default_config={128,3,10,1,32};
+static void limits(const run_config *cfg){
     const struct {int kind;rlim_t val;} cap[]={
-        {RLIMIT_AS,128u*1024u*1024u},{RLIMIT_CPU,3},{RLIMIT_NOFILE,32},
-        {RLIMIT_CORE,0},{RLIMIT_FSIZE,1024u*1024u}
+        {RLIMIT_AS,(rlim_t)cfg->memory_mib*1024u*1024u},
+        {RLIMIT_CPU,cfg->cpu_seconds},{RLIMIT_NOFILE,cfg->fds},
+        {RLIMIT_CORE,0},{RLIMIT_FSIZE,(rlim_t)cfg->file_mib*1024u*1024u}
     };
     for(size_t i=0;i<sizeof(cap)/sizeof(cap[0]);i++){
         struct rlimit old;if(getrlimit(cap[i].kind,&old)<0)die("getrlimit");
@@ -93,14 +99,14 @@ static void stop_child(int sig){
     if(sig==SIGALRM)timed_out=1;
     if(child_pid>0)kill((pid_t)child_pid,SIGKILL);
 }
-static void supervise(pid_t child){
+static void supervise(pid_t child,unsigned wall_seconds){
     child_pid=(sig_atomic_t)child;
     struct sigaction sa={.sa_handler=stop_child};
     sigemptyset(&sa.sa_mask);
     if(sigaction(SIGALRM,&sa,NULL)<0||sigaction(SIGTERM,&sa,NULL)<0||sigaction(SIGINT,&sa,NULL)<0){
         kill(child,SIGKILL);die("supervision");
     }
-    alarm(10);
+    alarm(wall_seconds);
     int status;while(waitpid(child,&status,0)<0){if(errno==EINTR)continue;die("waitpid");}
     alarm(0);child_pid=0;
     if(timed_out)exit(124);
@@ -108,7 +114,7 @@ static void supervise(pid_t child){
     if(WIFSIGNALED(status))exit(128+WTERMSIG(status));
     exit(125);
 }
-static void guest(const char *root,char **argv){
+static void guest(const char *root,char **argv,const run_config *cfg){
     if(prctl(PR_SET_PDEATHSIG,SIGKILL,0,0,0)<0)die("parent death signal");
     // All mounts are confined to a private mount namespace. Nonrecursive bind excludes submounts.
     if(mount(NULL,"/",NULL,MS_REC|MS_PRIVATE,NULL)<0)die("private mount tree");
@@ -119,15 +125,48 @@ static void guest(const char *root,char **argv){
     if(umount2(".",MNT_DETACH)<0)die("detach old root");
     if(chdir("/")<0)die("chdir /");
     if(syscall(SYS_close_range,3u,~0u,0u)<0)die("close inherited descriptors");
-    limits();drop_privileges();seccomp_policy();
+    limits(cfg);drop_privileges();seccomp_policy();
     char *const env[]={"PATH=/bin:/usr/bin","HOME=/","LANG=C",NULL};
     execve(argv[0],argv,env);die("guest exec");
 }
+static void usage(const char *name){
+    fprintf(stderr,"Usage: %s [--memory-mib N] [--cpu-seconds N] [--wall-seconds N] "
+        "[--file-mib N] [--fds N] /dedicated/rootfs /absolute/guest-program [args...]\n",name);
+}
+static bool parse_uint(const char *s,unsigned min,unsigned max,unsigned *out){
+    if(!*s)return false;
+    unsigned val=0;
+    for(;*s;s++){
+        if(*s<'0'||*s>'9')return false;
+        unsigned digit=(unsigned)(*s-'0');
+        if(val>max/10u||(val==max/10u&&digit>max%10u))return false;
+        val=val*10u+digit;
+    }
+    if(val<min)return false;
+    *out=val;return true;
+}
 int main(int argc,char **argv){
-    if(argc<3||argv[2][0]!='/'){fprintf(stderr,"Usage: %s /dedicated/rootfs /absolute/guest-program [args...]\n",argv[0]);return 2;}
+    run_config cfg=default_config;
+    int arg=1;
+    while(arg<argc&&!strncmp(argv[arg],"--",2)){
+        const char *option=argv[arg++];
+        if(!strcmp(option,"--"))break;
+        if(!strcmp(option,"--help")){usage(argv[0]);return 0;}
+        unsigned *field=NULL,min=1,max=0;
+        if(!strcmp(option,"--memory-mib")){field=&cfg.memory_mib;min=16;max=4096;}
+        else if(!strcmp(option,"--cpu-seconds")){field=&cfg.cpu_seconds;max=3600;}
+        else if(!strcmp(option,"--wall-seconds")){field=&cfg.wall_seconds;max=86400;}
+        else if(!strcmp(option,"--file-mib")){field=&cfg.file_mib;max=1024;}
+        else if(!strcmp(option,"--fds")){field=&cfg.fds;min=3;max=1024;}
+        if(!field||arg>=argc||!parse_uint(argv[arg],min,max,field)){
+            fprintf(stderr,"Invalid resource option: %s\n",option);usage(argv[0]);return 2;
+        }
+        arg++;
+    }
+    if(argc-arg<2||argv[arg+1][0]!='/'){usage(argv[0]);return 2;}
     uid_t uid=getuid();gid_t gid=getgid();
     if(!uid||!gid||uid!=geteuid()||gid!=getegid()){fputs("Run as an unprivileged user, not root or setuid/setgid.\n",stderr);return 125;}
-    char *root=realpath(argv[1],NULL);if(!root)die("resolve rootfs");
+    char *root=realpath(argv[arg],NULL);if(!root)die("resolve rootfs");
     root_check(root,uid);
     if(unshare(CLONE_NEWUSER)<0)die("user namespace");
     char map[80];snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)uid);map_file("/proc/self/uid_map",map);
@@ -135,7 +174,7 @@ int main(int argc,char **argv){
     if(unshare(CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWUTS|CLONE_NEWIPC)<0)die("guest namespaces");
     if(sethostname("novacloud-guest",15)<0)die("guest hostname");
     pid_t child=fork();if(child<0)die("fork guest");
-    if(child==0)guest(root,&argv[2]);
-    free(root);supervise(child);
+    if(child==0)guest(root,&argv[arg+1],&cfg);
+    free(root);supervise(child,cfg.wall_seconds);
     return 125;
 }
