@@ -335,6 +335,30 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             }
             break;
         }
+        // Bounded 286-style shift counts; undefined flags are preserved where possible.
+        case 0xc0:case 0xc1:case 0xd0:case 0xd1:case 0xd2:case 0xd3:{
+            uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
+            bool word=(op&1)!=0;
+            if(group!=4&&group!=5&&group!=7)goto unsupported;
+            operand rm=decode_rm(v,m,override);
+            unsigned count=(op==0xc0||op==0xc1)?fetch8(v):(op==0xd2||op==0xd3)?get8(v,1):1u;
+            count&=31u;
+            if(!count)break;
+            unsigned sign=word?0x8000u:0x80u,mask=word?0xffffu:0xffu;
+            unsigned x=read_operand(v,rm,word),original=x,carry=0;
+            uint16_t old=v->flags;
+            for(unsigned i=0;i<count;i++){
+                if(group==4){carry=(x&sign)!=0;x=(x<<1)&mask;}
+                else {carry=x&1u;x=(x>>1)|(group==7?(x&sign):0u);}
+            }
+            (void)logic_flags(v,(uint16_t)x,word);
+            v->flags|=(uint16_t)(old&AF);
+            if(carry)v->flags|=CF;
+            if(count==1){
+                if(group==4?((x&sign)!=0)!= (carry!=0):group==5&&(original&sign)!=0)v->flags|=OF;
+            }else v->flags|=(uint16_t)(old&OF);
+            write_operand(v,rm,word,(uint16_t)x);break;
+        }
         case 0x84: case 0x85:{
             uint8_t m=fetch8(v);bool word=op==0x85;
             operand rm=decode_rm(v,m,override),reg={.reg=true,.index=(m>>3)&7u};
