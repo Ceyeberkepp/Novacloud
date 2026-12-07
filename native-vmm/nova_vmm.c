@@ -302,6 +302,26 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xeb: {int8_t d=(int8_t)fetch8(v);v->ip=(uint16_t)(v->ip+d);break;}
         case 0xe9: {int16_t d=(int16_t)fetch16(v);v->ip=(uint16_t)(v->ip+d);break;}
         case 0xe8: {int16_t d=(int16_t)fetch16(v);push(v,v->ip);v->ip=(uint16_t)(v->ip+d);break;}
+        case 0x06:push(v,v->seg[NOVA_ES]);break;
+        case 0x07:v->seg[NOVA_ES]=pop(v);break;
+        case 0x0e:push(v,v->seg[NOVA_CS]);break;
+        case 0x16:push(v,v->seg[NOVA_SS]);break;
+        case 0x17:v->seg[NOVA_SS]=pop(v);break;
+        case 0x1e:push(v,v->seg[NOVA_DS]);break;
+        case 0x1f:v->seg[NOVA_DS]=pop(v);break;
+        case 0x68:push(v,fetch16(v));break;
+        case 0x6a:push(v,(uint16_t)(int16_t)(int8_t)fetch8(v));break;
+        case 0x9a:{
+            uint16_t target=fetch16(v),seg=fetch16(v);
+            push(v,v->seg[NOVA_CS]);push(v,v->ip);
+            v->seg[NOVA_CS]=seg;v->ip=target;break;
+        }
+        case 0xc2:case 0xca:{
+            uint16_t adjust=fetch16(v);
+            v->ip=pop(v);if(op==0xca)v->seg[NOVA_CS]=pop(v);
+            v->regs[NOVA_SP]=(uint16_t)(v->regs[NOVA_SP]+adjust);break;
+        }
+        case 0xcb:v->ip=pop(v);v->seg[NOVA_CS]=pop(v);break;
         case 0xc3: v->ip=pop(v);break;
         case 0xe6: case 0xee: {uint16_t port=op==0xe6?fetch8(v):v->regs[NOVA_DX];enum nova_result r=output(v,port,get8(v,0));if(r!=NOVA_BUDGET){v->ip=start;return r;}break;}
         default: unsupported: v->fault_opcode=op;v->ip=start;return NOVA_UNSUPPORTED;

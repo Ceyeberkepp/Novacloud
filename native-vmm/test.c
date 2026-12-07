@@ -111,6 +111,17 @@ int main(void){
     load(v,unknown_irq,sizeof(unknown_irq));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
     nova_write8(v,0xffff,0x10,0x42);assert(nova_read8(v,0,0)==0x42);
     nova_vm *other=calloc(1,sizeof(*other));assert(other);nova_reset(other);assert(nova_read8(other,0,0)==0);
+    // Far call/return preserves caller CS and stack, including argument cleanup.
+    const uint8_t farcall[]={0x6a,0xff,0x9a,0,0,0,8,0xf4};
+    load(v,farcall,sizeof(farcall));
+    const uint8_t farbody[]={0xb8,0x34,0x12,0xca,2,0};
+    memcpy(v->ram+0x8000,farbody,sizeof(farbody));
+    assert(nova_run(v,8)==NOVA_HALTED&&v->regs[NOVA_AX]==0x1234);
+    assert(v->seg[NOVA_CS]==0&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
+    const uint8_t segstack[]={0x68,0x34,0x12,0x1f,0x1e,0x07,0xf4};
+    load(v,segstack,sizeof(segstack));
+    assert(nova_run(v,8)==NOVA_HALTED&&v->seg[NOVA_DS]==0x1234&&v->seg[NOVA_ES]==0x1234);
+    assert(v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads, rejected disk ranges and BIOS teletype.");
     return 0;
 }
