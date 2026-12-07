@@ -377,9 +377,22 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xf6:case 0xf7:{
             uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
             bool word=op==0xf7;
-            if(group<4)goto unsupported;
+            if(group==1)goto unsupported;
             operand rm=decode_rm(v,m,override);
+            if(group==0){
+                uint16_t immediate=word?fetch16(v):fetch8(v);
+                (void)logic_flags(v,(uint16_t)(read_operand(v,rm,word)&immediate),word);
+                break;
+            }
             uint32_t x=read_operand(v,rm,word);
+            if(group==2){
+                write_operand(v,rm,word,(uint16_t)~x);
+                break;
+            }
+            if(group==3){
+                write_operand(v,rm,word,alu(v,0,(uint16_t)x,word?16:8,true));
+                break;
+            }
             uint32_t base=word?65536u:256u;
             uint32_t acc=word?v->regs[NOVA_AX]:get8(v,0);
             int64_t sx=x>=base/2?(int64_t)x-base:x;
