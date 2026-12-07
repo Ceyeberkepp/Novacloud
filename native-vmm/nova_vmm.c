@@ -18,6 +18,26 @@ static void boot_line(nova_text_screen *screen,unsigned row,const char *line,uin
     size_t start=(row*NOVA_TEXT_COLS+(NOVA_TEXT_COLS-len)/2u)*2u;
     for(size_t i=0;i<len;i++){screen->cells[start+i*2u]=(uint8_t)line[i];screen->cells[start+i*2u+1u]=attr;}
 }
+static void palette_reset(nova_vm *v){
+    static const uint8_t base[16][3]={
+        {0,0,0},{0,0,170},{0,170,0},{0,170,170},{170,0,0},{170,0,170},{170,85,0},{170,170,170},
+        {85,85,85},{85,85,255},{85,255,85},{85,255,255},{255,85,85},{255,85,255},{255,255,85},{255,255,255}};
+    memcpy(v->palette,base,sizeof(base));
+    unsigned idx=16;
+    for(unsigned r=0;r<6;r++)for(unsigned g=0;g<6;g++)for(unsigned b=0;b<6;b++,idx++){
+        v->palette[idx*3]=(uint8_t)(r*51);v->palette[idx*3+1]=(uint8_t)(g*51);v->palette[idx*3+2]=(uint8_t)(b*51);
+    }
+    for(;idx<256;idx++){
+        uint8_t gray=(uint8_t)((idx-232)*255/23);
+        v->palette[idx*3]=gray;v->palette[idx*3+1]=gray;v->palette[idx*3+2]=gray;
+    }
+    v->dac_index=0;v->dac_component=0;
+}
+bool nova_console_graphics_snapshot(const nova_vm *v,nova_graphics_screen *screen){
+    if(v->video_mode!=0x13||!screen)return false;
+    memcpy(screen->pixels,v->ram+NOVA_GRAPHICS_ADDRESS,NOVA_GRAPHICS_BYTES);
+    memcpy(screen->palette,v->palette,NOVA_PALETTE_BYTES);return true;
+}
 void nova_console_boot_snapshot(nova_text_screen *screen){
     memset(screen,0,sizeof(*screen));
     for(size_t i=0;i<NOVA_TEXT_BYTES;i+=2){screen->cells[i]=' ';screen->cells[i+1]=0x07;}
@@ -39,7 +59,7 @@ bool nova_console_key(nova_vm *v,uint16_t key){
     v->keys[tail]=key;v->key_count++;return true;
 }
 void nova_reset(nova_vm *v) {
-    memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;text_clear(v);
+    memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;v->video_mode=3;text_clear(v);palette_reset(v);
 }
 bool nova_load_boot_sector(nova_vm *v,const uint8_t *b,size_t n) {
     if(!b || n!=512 || b[510]!=0x55 || b[511]!=0xaa) return false;
@@ -142,7 +162,14 @@ static uint16_t logic_flags(nova_vm *v,uint16_t x,bool word){
     return r;
 }
 static enum nova_result output(nova_vm *v,uint16_t port,uint8_t b) {
-    // Synthetic debug port only. Guest never accesses a host device.
+    // Virtual VGA DAC and debug port only. Guest never accesses a host device.
+    if(port==0x3c8){v->dac_index=b;v->dac_component=0;return NOVA_BUDGET;}
+    if(port==0x3c9){
+        uint8_t six=b&63u;
+        v->palette[(unsigned)v->dac_index*3u+v->dac_component]=(uint8_t)((six<<2)|(six>>4));
+        if(++v->dac_component==3){v->dac_component=0;v->dac_index++;}
+        return NOVA_BUDGET;
+    }
     if(port!=0xe9)return NOVA_IO_FAULT;
     if(v->output_len>=NOVA_OUTPUT_SIZE)return NOVA_OUTPUT_FULL;
     v->output[v->output_len++]=b;return NOVA_BUDGET;
@@ -173,7 +200,23 @@ static void text_teletype(nova_vm *v,uint8_t glyph){
 }
 static enum nova_result video_bios(nova_vm *v){
     uint8_t fn=get8(v,4);
-    if(fn==0 && get8(v,0)==3){text_clear(v);return NOVA_BUDGET;}
+    if(fn==0){
+        uint8_t mode=get8(v,0)&0x7fu;
+        if(mode!=3&&mode!=0x13)return NOVA_UNSUPPORTED;
+        v->video_mode=mode;palette_reset(v);
+        if(!(get8(v,0)&0x80u)){
+            if(mode==3)text_clear(v);
+            else memset(v->ram+NOVA_GRAPHICS_ADDRESS,0,NOVA_GRAPHICS_BYTES);
+        }
+        return NOVA_BUDGET;
+    }
+    if((fn==0x0c||fn==0x0d)&&v->video_mode==0x13&&get8(v,7)==0){
+        unsigned x=v->regs[NOVA_CX],y=v->regs[NOVA_DX];
+        if(x>=NOVA_GRAPHICS_WIDTH||y>=NOVA_GRAPHICS_HEIGHT)return NOVA_UNSUPPORTED;
+        size_t pos=NOVA_GRAPHICS_ADDRESS+y*NOVA_GRAPHICS_WIDTH+x;
+        if(fn==0x0c)v->ram[pos]=get8(v,0);else set8(v,0,v->ram[pos]);
+        return NOVA_BUDGET;
+    }
     if(fn==2 && get8(v,7)==0){
         unsigned row=get8(v,6),col=get8(v,2);
         if(row>=NOVA_TEXT_ROWS||col>=NOVA_TEXT_COLS)return NOVA_UNSUPPORTED;
@@ -184,9 +227,9 @@ static enum nova_result video_bios(nova_vm *v){
         v->regs[NOVA_DX]=(uint16_t)((v->cursor_row<<8)|v->cursor_col);return NOVA_BUDGET;
     }
     if(fn==0x0f){
-        v->regs[NOVA_AX]=(uint16_t)((NOVA_TEXT_COLS<<8)|3u);set8(v,7,0);return NOVA_BUDGET;
+        v->regs[NOVA_AX]=(uint16_t)(((v->video_mode==0x13?40u:NOVA_TEXT_COLS)<<8)|v->video_mode);set8(v,7,0);return NOVA_BUDGET;
     }
-    if(fn==0x0e){
+    if(fn==0x0e&&v->video_mode==3){
         uint8_t glyph=get8(v,0);
         enum nova_result r=output(v,0xe9,glyph);
         if(r==NOVA_BUDGET)text_teletype(v,glyph);

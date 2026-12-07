@@ -13,7 +13,7 @@ class NativeWorker {
     this.child.stdout.setEncoding('ascii');
     this.child.stdout.on('data', chunk => {
       this.buffer += chunk;
-      if (this.buffer.length > 16384) return this.close(new Error('Worker frame exceeds limit'));
+      if (this.buffer.length > 132000) return this.close(new Error('Worker frame exceeds limit'));
       let nl;
       while ((nl=this.buffer.indexOf('\n'))>=0) {
         const line=this.buffer.slice(0,nl); this.buffer=this.buffer.slice(nl+1);
@@ -132,9 +132,13 @@ class OriginalCompute {
     }catch(e){if(v.generation===generation)this.stop(v);throw e;}
   }
   setFrame(v,line){
+    const graphics=/^GRAPHICS 320 200 ([0-9a-f]{1536}) ([0-9a-f]{128000})$/.exec(line);
+    if(graphics){
+      v.frame={mode:'graphics',width:320,height:200,palette:graphics[1],pixels:graphics[2]};return;
+    }
     const m=/^SCREEN (\d{1,2}) (\d{1,2}) ([0-9a-f]{8000})$/.exec(line);
     if(!m||Number(m[1])>=25||Number(m[2])>=80)throw new Error('Invalid VM screen');
-    v.frame={row:Number(m[1]),col:Number(m[2]),cells:m[3]};
+    v.frame={mode:'text',row:Number(m[1]),col:Number(m[2]),cells:m[3]};
   }
   async action(id,action,confirmName){
     const v=this.get(id);

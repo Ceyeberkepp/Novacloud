@@ -2,8 +2,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Maximize, Minimize, RefreshCw, Clipboard } from 'lucide-react';
 
 const palette=['#000000','#0000aa','#00aa00','#00aaaa','#aa0000','#aa00aa','#aa5500','#aaaaaa','#555555','#5555ff','#55ff55','#55ffff','#ff5555','#ff55ff','#ffff55','#ffffff'];
-type Frame={row:number;col:number;cells:string};
+type Frame=
+  | {mode:'text';row:number;col:number;cells:string}
+  | {mode:'graphics';width:320;height:200;palette:string;pixels:string};
 function draw(canvas:HTMLCanvasElement,frame:Frame){
+  if(frame.mode==='graphics'){
+    if(frame.width!==320||frame.height!==200||!(/^[0-9a-f]{1536}$/).test(frame.palette)||!(/^[0-9a-f]{128000}$/).test(frame.pixels))return;
+    const ctx=canvas.getContext('2d');if(!ctx)return;
+    const image=ctx.createImageData(320,200);
+    const colors=new Uint8Array(768);
+    for(let i=0;i<768;i++)colors[i]=parseInt(frame.palette.slice(i*2,i*2+2),16);
+    for(let i=0;i<64000;i++){
+      const c=parseInt(frame.pixels.slice(i*2,i*2+2),16)*3;
+      image.data[i*4]=colors[c];image.data[i*4+1]=colors[c+1];image.data[i*4+2]=colors[c+2];image.data[i*4+3]=255;
+    }
+    ctx.putImageData(image,0,0);return;
+  }
   if(!/^[0-9a-f]{8000}$/.test(frame.cells))return;
   const ctx=canvas.getContext('2d');if(!ctx)return;
   ctx.font='16px monospace';ctx.textBaseline='top';
@@ -98,10 +112,10 @@ export function NativeVmConsole({ id, running, name }: { id: string; running: bo
         </div>
       </div>
       <div tabIndex={0} onKeyDown={keyboard} aria-label="NovaCloud guest console" className={`relative bg-black w-full min-h-0 overflow-hidden flex items-center justify-center ${fullscreen||expanded?'flex-1':'h-[60vh]'}`}>
-        {(booting||!frame)?<div className="flex flex-col items-center gap-4"><img src="/novacloud-console-logo.svg" alt="NovaCloud" className="w-64 max-w-[80%]"/><span className="text-slate-400 text-xs">{booting?'Starting virtual machine…':status}</span></div>:<canvas ref={screen} width={800} height={500} className="w-full h-full object-contain" />}
+        {(booting||!frame)?<div className="flex flex-col items-center gap-4"><img src="/novacloud-console-logo.svg" alt="NovaCloud" className="w-64 max-w-[80%]"/><span className="text-slate-400 text-xs">{booting?'Starting virtual machine…':status}</span></div>:<canvas ref={screen} width={frame.mode==='graphics'?320:800} height={frame.mode==='graphics'?200:500} className="w-full h-full object-contain" style={{imageRendering:frame.mode==='graphics'?'pixelated':'auto'}} />}
       </div>
       <div className="px-3 py-2 text-[11px] text-slate-400 border-t border-slate-800">
-        {notice || 'Native text display scales to fit the available screen. Guest graphics and resolution negotiation are not yet supported.'}
+        {notice || 'Native text and VGA graphics scale to fit the available screen. High-resolution guest modes are not yet supported.'}
       </div>
     </div>
   );

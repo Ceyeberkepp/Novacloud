@@ -320,6 +320,26 @@ int main(void){
     assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0x5678&&v->regs[NOVA_BX]==0x5678&&v->seg[NOVA_ES]==0x1234&&v->seg[NOVA_DS]==0x1234);
     const uint8_t badfarload[]={0xc4,0xc0};
     load(v,badfarload,sizeof(badfarload));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS&&v->seg[NOVA_ES]==0);
-    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text screen and resumable keyboard input.");
+    // Guest selects graphics mode, draws a pixel via BIOS and writes its virtual framebuffer.
+    const uint8_t graphics[]={0xb8,0x13,0,0xcd,0x10,
+        0xb8,0x0c,0x0c,0xb9,1,0,0xba,2,0,0xcd,0x10,
+        0xb8,0,0xa0,0x8e,0xc0,0x26,0xc6,0x06,0,0,5,
+        0xba,0xc8,3,0xb0,5,0xee,0x42,0xb0,63,0xee,0xb0,0,0xee,0xb0,32,0xee,0xf4};
+    load(v,graphics,sizeof(graphics));
+    assert(nova_run(v,40)==NOVA_HALTED&&v->video_mode==0x13);
+    nova_graphics_screen gs;
+    assert(nova_console_graphics_snapshot(v,&gs)&&gs.pixels[0]==5&&gs.pixels[641]==12);
+    assert(gs.palette[15]==255&&gs.palette[16]==0&&gs.palette[17]==130);
+    assert(!nova_console_graphics_snapshot(other,&gs));
+    const uint8_t videoquery[]={0xcd,0x10,0xf4};
+    load(v,videoquery,sizeof(videoquery));v->regs[NOVA_AX]=0x0013;
+    assert(nova_run(v,1)==NOVA_BUDGET);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0c07;v->regs[NOVA_CX]=320;
+    assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ram[NOVA_GRAPHICS_ADDRESS+320]==0);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0f00;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0x2813);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0003;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->video_mode==3&&!nova_console_graphics_snapshot(v,&gs));
+    free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette and resumable keyboard input.");
     return 0;
 }

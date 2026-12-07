@@ -33,6 +33,16 @@ static int console_loop(nova_vm *vm){
         uint64_t value=0;
         if(!strcmp(line,"quit")){puts("OK quit");fflush(stdout);return 0;}
         if(!strcmp(line,"screen")){
+            if(vm->video_mode==0x13&&vm->instructions!=0){
+                nova_graphics_screen graphics;
+                if(!nova_console_graphics_snapshot(vm,&graphics))puts("ERROR video-mode");
+                else {
+                    printf("GRAPHICS %u %u ",NOVA_GRAPHICS_WIDTH,NOVA_GRAPHICS_HEIGHT);
+                    hex_bytes(graphics.palette,sizeof(graphics.palette));putchar(' ');
+                    hex_bytes(graphics.pixels,sizeof(graphics.pixels));putchar('\n');
+                }
+                fflush(stdout);if(ferror(stdout))return 2;continue;
+            }
             nova_text_screen screen;
             if(vm->instructions==0)nova_console_boot_snapshot(&screen);
             else nova_console_snapshot(vm,&screen);

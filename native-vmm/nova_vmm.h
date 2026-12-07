@@ -11,6 +11,11 @@
 #define NOVA_TEXT_ROWS 25u
 #define NOVA_TEXT_BYTES (NOVA_TEXT_COLS * NOVA_TEXT_ROWS * 2u)
 #define NOVA_TEXT_ADDRESS 0xb8000u
+#define NOVA_GRAPHICS_WIDTH 320u
+#define NOVA_GRAPHICS_HEIGHT 200u
+#define NOVA_GRAPHICS_BYTES (NOVA_GRAPHICS_WIDTH * NOVA_GRAPHICS_HEIGHT)
+#define NOVA_GRAPHICS_ADDRESS 0xa0000u
+#define NOVA_PALETTE_BYTES (256u * 3u)
 #define NOVA_KEY_CAPACITY 32u
 #define NOVA_MAX_DISK_SIZE (16u * 1024u * 1024u)
 #define NOVA_DISK_SECTOR_SIZE 512u
@@ -27,6 +32,8 @@ typedef struct {
     uint8_t fault_opcode;
     bool halted;
     uint8_t cursor_row, cursor_col;
+    uint8_t video_mode, dac_index, dac_component;
+    uint8_t palette[NOVA_PALETTE_BYTES];
     uint16_t keys[NOVA_KEY_CAPACITY];
     size_t key_head, key_count;
     // Borrowed image; caller must keep separate storage alive until reset.
@@ -45,6 +52,11 @@ typedef struct {
 // Original firmware presentation, separate from guest video RAM.
 void nova_console_boot_snapshot(nova_text_screen *screen);
 void nova_console_snapshot(const nova_vm *vm, nova_text_screen *screen);
+typedef struct {
+    uint8_t pixels[NOVA_GRAPHICS_BYTES];
+    uint8_t palette[NOVA_PALETTE_BYTES];
+} nova_graphics_screen;
+bool nova_console_graphics_snapshot(const nova_vm *vm, nova_graphics_screen *screen);
 bool nova_console_key(nova_vm *vm, uint16_t bios_key);
 void nova_reset(nova_vm *vm);
 bool nova_load_boot_sector(nova_vm *vm, const uint8_t *sector, size_t len);
