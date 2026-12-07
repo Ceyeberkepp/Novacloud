@@ -32,12 +32,13 @@ static uint16_t pop(nova_vm *v) {
     uint16_t b=nova_read8(v,v->seg[NOVA_SS],(uint16_t)(sp+1));
     v->regs[NOVA_SP]=(uint16_t)(sp+2);return (uint16_t)(a|(b<<8));
 }
-static uint16_t alu(nova_vm *v,uint16_t a,uint16_t b,unsigned bits,bool sub) {
+static uint16_t alu_carry(nova_vm *v,uint16_t a,uint16_t b,unsigned bits,bool sub,unsigned carry) {
     uint32_t mask=bits==8?0xffu:0xffffu, sign=(mask+1u)>>1;
-    uint32_t wide=sub?(uint32_t)a-(uint32_t)b:(uint32_t)a+b;
+    uint32_t rhs=(uint32_t)b+carry;
+    uint32_t wide=sub?(uint32_t)a-rhs:(uint32_t)a+rhs;
     uint16_t r=(uint16_t)(wide&mask);
     v->flags=(uint16_t)(v->flags&~(CF|PF|AF|ZF|SF|OF));
-    if(sub?a<b:wide>mask)v->flags|=CF;
+    if(sub?(uint32_t)a<rhs:wide>mask)v->flags|=CF;
     if(((a^b^r)&0x10u)!=0)v->flags|=AF;
     if(!r)v->flags|=ZF;
     if(r&sign)v->flags|=SF;
@@ -45,6 +46,9 @@ static uint16_t alu(nova_vm *v,uint16_t a,uint16_t b,unsigned bits,bool sub) {
     unsigned parity=0;for(unsigned i=0;i<8;i++)parity^=(r>>i)&1u;
     if(!parity)v->flags|=PF;
     return r;
+}
+static uint16_t alu(nova_vm *v,uint16_t a,uint16_t b,unsigned bits,bool sub){
+    return alu_carry(v,a,b,bits,sub,0);
 }
 // 8086 ModR/M addressing: BP-based operands default to SS, others DS.
 typedef struct { bool reg; unsigned index; uint16_t segment,offset; } operand;
@@ -203,13 +207,14 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         if(op>=0xb8&&op<=0xbf){v->regs[op-0xb8]=fetch16(v);continue;}
         if(op>=0x50&&op<=0x57){push(v,v->regs[op-0x50]);continue;}
         if(op>=0x58&&op<=0x5f){v->regs[op-0x58]=pop(v);continue;}
-        if((op>=0x88&&op<=0x8b)||(op<=0x03)||(op>=0x28&&op<=0x2b)||(op>=0x30&&op<=0x33)||(op>=0x38&&op<=0x3b)){
+        if((op>=0x88&&op<=0x8b)||(op<=0x03)||(op>=0x10&&op<=0x13)||(op>=0x18&&op<=0x1b)||(op>=0x28&&op<=0x2b)||(op>=0x30&&op<=0x33)||(op>=0x38&&op<=0x3b)){
             uint8_t m=fetch8(v);bool word=(op&1)!=0, to_reg=(op&2)!=0;
             operand rm=decode_rm(v,m,override), reg={.reg=true,.index=(m>>3)&7u};
             operand dst=to_reg?reg:rm,src=to_reg?rm:reg;
             uint16_t x=read_operand(v,src,word), y=read_operand(v,dst,word);
             uint8_t group=op&0xfcu;
             if(group==0x88)write_operand(v,dst,word,x);
+            else if(group==0x10||group==0x18)write_operand(v,dst,word,alu_carry(v,y,x,word?16:8,group==0x18,(v->flags&CF)!=0));
             else if(group==0x30)write_operand(v,dst,word,logic_flags(v,(uint16_t)(y^x),word));
             else {uint16_t r=alu(v,y,x,word?16:8,group!=0x00);if(group!=0x38)write_operand(v,dst,word,r);}
             continue;
@@ -233,13 +238,13 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         // Immediate arithmetic group: byte, word, and sign-extended byte.
         case 0x80: case 0x81: case 0x83:{
             uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
-            if(group==2||group==3)goto unsupported; // ADC/SBB not implemented yet.
             bool word=op!=0x80;operand dst=decode_rm(v,m,override);
             uint16_t x=op==0x81?fetch16(v):op==0x83?(uint16_t)(int16_t)(int8_t)fetch8(v):fetch8(v);
             uint16_t y=read_operand(v,dst,word),r;
             switch(group){
             case 0:r=alu(v,y,x,word?16:8,false);break;
             case 1:r=logic_flags(v,(uint16_t)(y|x),word);break;
+            case 2:case 3:r=alu_carry(v,y,x,word?16:8,group==3,(v->flags&CF)!=0);break;
             case 4:r=logic_flags(v,(uint16_t)(y&x),word);break;
             case 5:case 7:r=alu(v,y,x,word?16:8,true);break;
             default:r=logic_flags(v,(uint16_t)(y^x),word);break;
@@ -288,6 +293,8 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xf4: v->halted=true;return NOVA_HALTED;
         case 0x04: set8(v,0,(uint8_t)alu(v,get8(v,0),fetch8(v),8,false));break;
         case 0x05: v->regs[NOVA_AX]=alu(v,v->regs[NOVA_AX],fetch16(v),16,false);break;
+        case 0x14:case 0x1c:{uint8_t x=fetch8(v);set8(v,0,(uint8_t)alu_carry(v,get8(v,0),x,8,op==0x1c,(v->flags&CF)!=0));break;}
+        case 0x15:case 0x1d:{uint16_t x=fetch16(v);v->regs[NOVA_AX]=alu_carry(v,v->regs[NOVA_AX],x,16,op==0x1d,(v->flags&CF)!=0);break;}
         case 0x2c: set8(v,0,(uint8_t)alu(v,get8(v,0),fetch8(v),8,true));break;
         case 0x2d: v->regs[NOVA_AX]=alu(v,v->regs[NOVA_AX],fetch16(v),16,true);break;
         case 0x3c: (void)alu(v,get8(v,0),fetch8(v),8,true);break;

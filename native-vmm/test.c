@@ -63,6 +63,14 @@ int main(void){
     load(v,testbits,sizeof(testbits));assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0x8000&&(v->flags&128)&&!(v->flags&64));
     const uint8_t adcunsupported[]={0x83,0xd0,1};
     load(v,adcunsupported,sizeof(adcunsupported));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->regs[NOVA_AX]==0);
+    const uint8_t adc[]={0xf9,0xb8,0xff,0xff,0x15,0,0,0xf4};
+    load(v,adc,sizeof(adc));assert(nova_run(v,5)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x51)==0x51);
+    const uint8_t sbb[]={0xf9,0xb0,0,0x1c,0xff,0xf4};
+    load(v,sbb,sizeof(sbb));assert(nova_run(v,5)==NOVA_HALTED&&(v->regs[NOVA_AX]&255)==0&&(v->flags&0x51)==0x51);
+    const uint8_t overflow[]={0xf9,0xb0,0x7f,0x80,0xd0,0,0xf4};
+    load(v,overflow,sizeof(overflow));assert(nova_run(v,5)==NOVA_HALTED&&(v->regs[NOVA_AX]&255)==0x80&&(v->flags&0x881)==0x880);
+    const uint8_t borrow[]={0xf9,0xb8,0,0x80,0xbb,0,0,0x19,0xd8,0xf4};
+    load(v,borrow,sizeof(borrow));assert(nova_run(v,6)==NOVA_HALTED&&v->regs[NOVA_AX]==0x7fff&&(v->flags&0x881)==0x800);
     const uint8_t incdec[]={0xb8,0xff,0xff,0x05,1,0,0x40,0x48,0xf4};
     load(v,incdec,sizeof(incdec));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x41)==0x41);
     const uint8_t badseg[]={0x8e,0xc8};load(v,badseg,sizeof(badseg));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->seg[NOVA_CS]==0&&v->ip==NOVA_BOOT_ADDRESS);
