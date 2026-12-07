@@ -230,6 +230,33 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xea:{uint16_t target=fetch16(v),seg=fetch16(v);v->ip=target;v->seg[NOVA_CS]=seg;break;}
         case 0xcd:{uint8_t irq=fetch8(v);enum nova_result r=bios(v,irq);if(r==NOVA_UNSUPPORTED)goto unsupported;if(r!=NOVA_BUDGET){v->ip=start;return r;}break;}
 
+        // Immediate arithmetic group: byte, word, and sign-extended byte.
+        case 0x80: case 0x81: case 0x83:{
+            uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
+            if(group==2||group==3)goto unsupported; // ADC/SBB not implemented yet.
+            bool word=op!=0x80;operand dst=decode_rm(v,m,override);
+            uint16_t x=op==0x81?fetch16(v):op==0x83?(uint16_t)(int16_t)(int8_t)fetch8(v):fetch8(v);
+            uint16_t y=read_operand(v,dst,word),r;
+            switch(group){
+            case 0:r=alu(v,y,x,word?16:8,false);break;
+            case 1:r=logic_flags(v,(uint16_t)(y|x),word);break;
+            case 4:r=logic_flags(v,(uint16_t)(y&x),word);break;
+            case 5:case 7:r=alu(v,y,x,word?16:8,true);break;
+            default:r=logic_flags(v,(uint16_t)(y^x),word);break;
+            }
+            if(group!=7)write_operand(v,dst,word,r);
+            break;
+        }
+        case 0x84: case 0x85:{
+            uint8_t m=fetch8(v);bool word=op==0x85;
+            operand rm=decode_rm(v,m,override),reg={.reg=true,.index=(m>>3)&7u};
+            (void)logic_flags(v,(uint16_t)(read_operand(v,rm,word)&read_operand(v,reg,word)),word);
+            break;
+        }
+        case 0xa8:case 0xa9:{
+            bool word=op==0xa9;uint16_t x=word?fetch16(v):fetch8(v);
+            (void)logic_flags(v,(uint16_t)(v->regs[NOVA_AX]&x),word);break;
+        }
         case 0x8c: case 0x8e:{
             uint8_t m=fetch8(v);unsigned s=(m>>3)&7u;
             if(s>3||(op==0x8e&&s==NOVA_CS))goto unsupported;

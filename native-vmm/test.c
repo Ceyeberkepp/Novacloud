@@ -53,6 +53,16 @@ int main(void){
     assert(nova_run(v,4)==NOVA_HALTED&&memcmp(v->ram+0x8100,"ABCD",4)==0);
     const uint8_t invalidrep[]={0xf3,0x90};
     load(v,invalidrep,sizeof(invalidrep));assert(nova_run(v,1)==NOVA_UNSUPPORTED);
+    const uint8_t imm[]={0xb8,0,0,0x83,0xc0,0xff,0x81,0xe0,0xff,0x00,
+      0x80,0xf0,0xff,0x83,0xf8,0,0xf4};
+    load(v,imm,sizeof(imm));assert(nova_run(v,8)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&64));
+    const uint8_t memimm[]={0x81,0x06,0,0x80,0x34,0x12,0x83,0x3e,0,0x80,1,0xf4};
+    load(v,memimm,sizeof(memimm));assert(nova_run(v,3)==NOVA_HALTED);
+    assert(v->ram[0x8000]==0x34&&v->ram[0x8001]==0x12&&!(v->flags&64));
+    const uint8_t testbits[]={0xb8,0,0x80,0xa9,0,0x80,0xf4};
+    load(v,testbits,sizeof(testbits));assert(nova_run(v,3)==NOVA_HALTED&&v->regs[NOVA_AX]==0x8000&&(v->flags&128)&&!(v->flags&64));
+    const uint8_t adcunsupported[]={0x83,0xd0,1};
+    load(v,adcunsupported,sizeof(adcunsupported));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->regs[NOVA_AX]==0);
     const uint8_t incdec[]={0xb8,0xff,0xff,0x05,1,0,0x40,0x48,0xf4};
     load(v,incdec,sizeof(incdec));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0&&(v->flags&0x41)==0x41);
     const uint8_t badseg[]={0x8e,0xc8};load(v,badseg,sizeof(badseg));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->seg[NOVA_CS]==0&&v->ip==NOVA_BOOT_ADDRESS);
