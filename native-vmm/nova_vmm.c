@@ -737,6 +737,36 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xf5:v->flags^=CF;break;
         case 0x9f:set8(v,4,(uint8_t)((v->flags&0xd5u)|2u));break;
         case 0x9e:v->flags=(uint16_t)((v->flags&~0xd5u)|(get8(v,4)&0xd5u)|2u);break;
+        // XLAT: table lookup in guest memory, with segment override.
+        case 0xd7:{
+            uint16_t seg=v->seg[override<0?NOVA_DS:(unsigned)override];
+            uint16_t offset=(uint16_t)(v->regs[NOVA_BX]+get8(v,0));
+            set8(v,0,nova_read8(v,seg,offset));break;
+        }
+        // Byte INC/DEC preserve carry just like the word forms.
+        case 0xfe:{
+            uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
+            if(group>1)goto unsupported;
+            operand rm=decode_rm(v,m,override);
+            uint16_t carry=v->flags&CF;
+            uint16_t value=alu(v,read_operand(v,rm,false),1,8,group==1);
+            write_operand(v,rm,false,value);
+            v->flags=(uint16_t)((v->flags&~CF)|carry);break;
+        }
+        // Two-operand immediate signed multiply (16-bit real mode).
+        case 0x69:case 0x6b:{
+            uint8_t m=fetch8(v);
+            operand rm=decode_rm(v,m,override);
+            uint16_t raw=read_operand(v,rm,true);
+            uint16_t imm=op==0x69?fetch16(v):(uint16_t)(int16_t)(int8_t)fetch8(v);
+            int32_t a=raw>=32768u?(int32_t)raw-65536:(int32_t)raw;
+            int32_t b=imm>=32768u?(int32_t)imm-65536:(int32_t)imm;
+            int32_t product=a*b;
+            v->regs[(m>>3)&7u]=(uint16_t)product;
+            v->flags&=(uint16_t)~(CF|OF);
+            if(product< -32768||product>32767)v->flags|=CF|OF;
+            break;
+        }
         case 0x90: break;
         case 0xf4: v->halted=true;return NOVA_HALTED;
         case 0x04: set8(v,0,(uint8_t)alu(v,get8(v,0),fetch8(v),8,false));break;
