@@ -384,6 +384,18 @@ app.post('/api/native/compute/:id/action',requireNovaAdmin,async(req,res)=>{
   catch(e){res.status(409).json({error:e instanceof Error?e.message:'Action failed'});}
 });
 
+// Offline, checksummed disk snapshots for the original native VM engine.
+app.get('/api/native/compute/:id/snapshots',requireNovaAdmin,(req,res)=>{
+  try{res.set('Cache-Control','no-store').json(originalCompute.snapshot(req.params.id,'list'));}
+  catch(e){res.status(409).json({error:e instanceof Error?e.message:'Snapshots unavailable'});}
+});
+app.post('/api/native/compute/:id/snapshots',requireNovaAdmin,(req,res)=>{
+  if(req.get('origin')!==req.protocol+'://'+req.get('host'))return res.status(403).json({error:'Invalid origin'});
+  const action=req.body?.action;
+  if(!['create','restore','delete'].includes(action))return res.status(400).json({error:'Invalid snapshot action'});
+  try{res.json(originalCompute.snapshot(req.params.id,action,req.body));}
+  catch(e){res.status(409).json({error:e instanceof Error?e.message:'Snapshot operation failed'});}
+});
 // Original VM console: authenticated, same-origin requests, no VNC or external compute engine.
 app.get('/api/native/compute/:id/frame',requireNovaAdmin,(req,res)=>{
   try {res.set('Cache-Control','no-store').json(originalCompute.frame(req.params.id));}

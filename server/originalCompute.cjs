@@ -2,11 +2,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(?:img|bin|raw)$/i;
 const MAX = 16 * 1024 * 1024;
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NAME=/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const SNAPSHOT_LIMIT=8;
 function syncDir(dir){const fd=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
 function privateEntry(file,isDir){
   const st=fs.lstatSync(file);
@@ -150,7 +151,7 @@ class OriginalCompute {
       type:'NovaCloud native interpreter',zone:'Local',region:'local',environment:'Testing',
       vpc:'Isolated (no networking)',subnet:'Unavailable',securityPolicy:'Administrator-only prototype',hostname:v.name,
       created:v.created,uptime:'Unavailable',cpuUsagePct:0,memUsagePct:0,diskIops:0,networkInMb:0,networkOutMb:0,
-      tags:{provider:'nova-native',acceleration:'nova-interpreter'},attachedDisks:[{name:'root',sizeGb:v.size/1073741824,type:v.disk?'raw persistent':'raw read-only',mount:'Guest-managed'}],snapshots:[]};
+      tags:{provider:'nova-native',acceleration:'nova-interpreter'},attachedDisks:[{name:'root',sizeGb:v.size/1073741824,type:v.disk?'raw persistent':'raw read-only',mount:'Guest-managed'}],snapshots:v.disk?this.snapshotList(v):[]};
   }
   get(id){this.state();const v=this.instances.get(id);if(!v)throw new Error('VM not found');return v;}
   create(body){
@@ -224,6 +225,78 @@ class OriginalCompute {
     const m=/^SCREEN (\d{1,2}) (\d{1,2}) ([0-9a-f]{8000})$/.exec(line);
     if(!m||Number(m[1])>=25||Number(m[2])>=80)throw new Error('Invalid VM screen');
     v.frame={mode:'text',row:Number(m[1]),col:Number(m[2]),cells:m[3]};
+  }
+  snapshotRoot(v,create=false){
+    if(!v.disk)throw new Error('Snapshots require persistent native storage');
+    const dir=path.join(path.dirname(v.disk),'snapshots');
+    if(create){try{fs.mkdirSync(dir,{mode:0o700});syncDir(path.dirname(dir));}catch(e){if(e.code!=='EEXIST')throw e;}}
+    try{privateEntry(dir,true);}catch(e){if(!create&&e.code==='ENOENT')return null;throw e;}
+    return dir;
+  }
+  snapshotRecord(v,root,id){
+    if(!ID.test(id))throw new Error('Invalid snapshot ID');
+    const dir=path.join(root,id);privateEntry(dir,true);
+    const file=path.join(dir,'meta.json');
+    if(privateEntry(file,false).size>4096)throw new Error('Invalid snapshot metadata');
+    const meta=JSON.parse(fs.readFileSync(file,'utf8'));
+    const disk=path.join(dir,'disk.raw');
+    if(meta.id!==id||meta.vm!==v.id||typeof meta.name!=='string'||!NAME.test(meta.name)||
+       meta.size!==v.size||privateEntry(disk,false).size!==v.size||
+       typeof meta.created!=='string'||!Number.isFinite(Date.parse(meta.created))||
+       typeof meta.sha256!=='string'||!(/^[a-f0-9]{64}$/).test(meta.sha256))throw new Error('Invalid snapshot metadata');
+    return {meta,disk,dir};
+  }
+  snapshotList(v){
+    const root=this.snapshotRoot(v);
+    if(!root)return [];
+    const result=[];
+    for(const id of fs.readdirSync(root)){
+      if(!ID.test(id))continue;
+      if(result.length>=SNAPSHOT_LIMIT)throw new Error('Snapshot limit exceeded');
+      const {meta}=this.snapshotRecord(v,root,id);
+      result.push({id:meta.id,name:meta.name,sizeGb:meta.size/1073741824,created:meta.created});
+    }
+    return result.sort((a,b)=>b.created.localeCompare(a.created));
+  }
+  snapshot(id,action,body={}){
+    const v=this.get(id);
+    if(!v.disk)throw new Error('Snapshots require persistent native storage');
+    if(action==='list')return this.snapshotList(v);
+    if(v.actionBusy||v.worker||v.state!=='Stopped')throw new Error('Stop the VM before changing disk snapshots');
+    v.actionBusy=true;
+    try{
+      const root=this.snapshotRoot(v,action==='create');
+      if(action==='create'){
+        if(typeof body.name!=='string'||!NAME.test(body.name))throw new Error('Invalid snapshot name');
+        if(this.snapshotList(v).length>=SNAPSHOT_LIMIT)throw new Error('Snapshot limit reached');
+        if(privateEntry(v.disk,false).size!==v.size)throw new Error('Unexpected disk size');
+        const data=fs.readFileSync(v.disk);
+        if(data.length!==v.size)throw new Error('Disk size changed');
+        const meta={id:randomUUID(),vm:v.id,name:body.name,size:v.size,created:new Date().toISOString(),sha256:createHash('sha256').update(data).digest('hex')};
+        const stage=fs.mkdtempSync(path.join(root,'.creating-'));
+        try{
+          writePrivate(path.join(stage,'disk.raw'),data);
+          writePrivate(path.join(stage,'meta.json'),JSON.stringify(meta)+'\n');
+          syncDir(stage);fs.renameSync(stage,path.join(root,meta.id));syncDir(root);
+        }catch(e){fs.rmSync(stage,{recursive:true,force:true});throw e;}
+      }else if(action==='restore'||action==='delete'){
+        if(!root||typeof body.snapshotId!=='string')throw new Error('Snapshot not found');
+        const rec=this.snapshotRecord(v,root,body.snapshotId);
+        if(body.confirmName!==rec.meta.name)throw new Error('Confirm snapshot name');
+        if(action==='restore'){
+          const data=fs.readFileSync(rec.disk);
+          if(data.length!==v.size||createHash('sha256').update(data).digest('hex')!==rec.meta.sha256)throw new Error('Snapshot checksum mismatch');
+          privateEntry(v.disk,false);
+          const temp=path.join(path.dirname(v.disk),'.restore-'+randomUUID());
+          try{writePrivate(temp,data);fs.renameSync(temp,v.disk);syncDir(path.dirname(v.disk));}
+          finally{fs.rmSync(temp,{force:true});}
+        }else{
+          const tombstone=path.join(root,'.deleted-'+rec.meta.id);
+          fs.renameSync(rec.dir,tombstone);syncDir(root);fs.rmSync(tombstone,{recursive:true,force:true});syncDir(root);
+        }
+      }else throw new Error('Invalid snapshot action');
+      return this.snapshotList(v);
+    }finally{v.actionBusy=false;}
   }
   async action(id,action,confirmName){
     const v=this.get(id);

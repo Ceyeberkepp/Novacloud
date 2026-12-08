@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Cpu,
@@ -59,6 +59,8 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
   themeMode,
 }) => {
   const nativeLab = vm.tags?.provider === 'nova-native';
+  const nativeSnapshots = nativeLab && vm.tags?.acceleration === 'nova-interpreter' && vm.attachedDisks.some(d => d.type === 'raw persistent');
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState(vm.snapshots);
@@ -111,17 +113,48 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
     setTimeout(() => setCopiedField(null), 2000);
   };
 
-  const handleCreateSnapshot = () => {
-    if (!newSnapshotName) return;
-    const newSnap = {
-      id: `snap-${Math.floor(1000 + Math.random() * 9000)}`,
-      name: newSnapshotName,
-      sizeGb: vm.storageGb,
-      created: new Date().toISOString().replace('T', ' ').substring(0, 19) + ' UTC',
-    };
-    setSnapshots([newSnap, ...snapshots]);
-    setNewSnapshotName('');
-    setIsCreatingSnapshot(false);
+  useEffect(() => {
+    if (!nativeSnapshots || activeTab !== 'snapshots' || snapshotBusy) return;
+    const controller = new AbortController();
+    fetch('/api/native/compute/' + encodeURIComponent(vm.id) + '/snapshots', {signal:controller.signal})
+      .then(async response => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Snapshot list unavailable');
+        if (!controller.signal.aborted) setSnapshots(body);
+      })
+      .catch(error => { if (!controller.signal.aborted) showToast(String(error.message || error)); });
+    return () => controller.abort();
+  }, [vm.id, nativeSnapshots, activeTab, snapshotBusy]);
+
+  const snapshotRequest = async (action: string, body: Record<string,string>) => {
+    if (!nativeSnapshots || snapshotBusy || busy || vm.status !== 'Stopped') return false;
+    setSnapshotBusy(true);
+    try {
+      const response = await fetch('/api/native/compute/' + encodeURIComponent(vm.id) + '/snapshots', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...body})
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Snapshot operation failed');
+      setSnapshots(result);
+      showToast(action === 'create' ? 'Snapshot created.' : action === 'restore' ? 'Disk restored. Start VM to boot it.' : 'Snapshot deleted.');
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Snapshot operation failed');
+      return false;
+    } finally { setSnapshotBusy(false); }
+  };
+
+  const handleCreateSnapshot = async () => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(newSnapshotName)) { showToast('Enter a valid snapshot name (1–63 letters, numbers, dots, underscores or hyphens).'); return; }
+    if (await snapshotRequest('create', {name:newSnapshotName})) {
+      setNewSnapshotName('');
+      setIsCreatingSnapshot(false);
+    }
+  };
+
+  const handleSnapshotChange = async (snap: typeof snapshots[number], action: 'restore' | 'delete') => {
+    if (!window.confirm(action === 'restore' ? 'Restore ' + snap.name + '? Current disk contents will be replaced.' : 'Delete snapshot ' + snap.name + '?')) return;
+    await snapshotRequest(action,{snapshotId:snap.id,confirmName:snap.name});
   };
 
   const handleConsoleSubmit = (e: React.FormEvent) => {
@@ -301,7 +334,8 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
 
             <button
               onClick={() => {
-                if (nativeLab) { showToast('Native snapshots are not connected yet.'); return; }
+                if (!nativeSnapshots) { showToast('Snapshots require persistent native storage.'); return; }
+                if (vm.status !== 'Stopped') { setActiveTab('snapshots'); showToast('Stop the VM before taking a snapshot.'); return; }
                 setActiveTab('snapshots');
                 setIsCreatingSnapshot(true);
               }}
@@ -353,7 +387,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
           return (
             <button
               key={tab.key}
-              onClick={() => nativeLab && !['overview','console'].includes(tab.key) ? showToast('This tab is not connected to native compute yet.') : setActiveTab(tab.key)}
+              onClick={() => nativeLab && !['overview','console'].includes(tab.key) && !(tab.key === 'snapshots' && nativeSnapshots) ? showToast('This tab is not connected to native compute yet.') : setActiveTab(tab.key)}
               className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 isActive
                   ? 'border-cyan-500 text-cyan-500 font-semibold'
@@ -715,9 +749,10 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
           <div className="flex items-center justify-between">
             <div>
               <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>Point-in-Time Snapshots</h3>
-              <p className="text-xs text-slate-400">Zero-downtime block-level snapshot restore points.</p>
+              <p className="text-xs text-slate-400">{nativeSnapshots ? 'Offline, checksummed disk snapshots. Stop the VM before changes.' : 'Snapshots are not connected for this provider.'}</p>
             </div>
             <button
+              disabled={!nativeSnapshots || busy || snapshotBusy || vm.status !== 'Stopped'}
               onClick={() => setIsCreatingSnapshot(true)}
               className="flex items-center gap-1.5 px-3 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded transition-colors cursor-pointer"
             >
@@ -740,6 +775,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
                 }`}
               />
               <button
+                disabled={!nativeSnapshots || busy || snapshotBusy || vm.status !== 'Stopped'}
                 onClick={handleCreateSnapshot}
                 className="px-3 py-1 bg-cyan-500 text-slate-950 font-bold text-xs rounded cursor-pointer"
               >
@@ -769,13 +805,15 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
                   <div className="text-[11px] text-slate-400 font-mono">ID: {snap.id} • {snap.created}</div>
                 </div>
                 <div className="flex items-center gap-4">
-                  <span className={`font-mono ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{snap.sizeGb} GB</span>
+                  <span className={`font-mono ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>{nativeSnapshots ? Math.round(snap.sizeGb * 1024 * 1024) + ' KiB' : snap.sizeGb + ' GB'}</span>
                   <button
-                    onClick={() => showToast(`Restoring instance ${vm.name} to snapshot ${snap.name}. Storage rolled back successfully.`)}
+                    disabled={!nativeSnapshots || busy || snapshotBusy || vm.status !== 'Stopped'}
+                    onClick={() => handleSnapshotChange(snap,'restore')}
                     className="text-cyan-500 hover:underline font-semibold cursor-pointer"
                   >
                     Restore
                   </button>
+                  <button disabled={!nativeSnapshots || busy || snapshotBusy || vm.status !== 'Stopped'} onClick={() => handleSnapshotChange(snap,'delete')} className="text-red-400 hover:underline font-semibold cursor-pointer">Delete</button>
                 </div>
               </div>
             ))}
