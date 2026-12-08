@@ -8,11 +8,15 @@ import os from 'os';
 import fs from 'fs';
 import http from 'http';
 import https from 'https';
+import crypto from 'node:crypto';
+import { WebSocketServer, createWebSocketStream } from 'ws';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { OriginalCompute } from './server/originalCompute.cjs';
 
 dotenv.config();
+const originalCompute = new OriginalCompute();
 
 if (!process.env.DATABASE_URL || !process.env.SESSION_SECRET) {
   throw new Error('DATABASE_URL and SESSION_SECRET must be set');
@@ -178,8 +182,9 @@ async function syncProxmoxInventory(force = false) {
 
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
+const sessionStore = new PgStore({ pool, createTableIfMissing: true });
 app.use(session({
-  store: new PgStore({ pool, createTableIfMissing: true }),
+  store: sessionStore,
   name: 'nova.sid',
   secret: process.env.SESSION_SECRET,
   resave: false,
@@ -323,6 +328,150 @@ app.get('/api/system/summary', requireAuth, async (_req, res) => {
   });
 });
 
+
+// Compatibility-only QEMU/KVM lab agent; not the original native-vmm engine.
+// No Proxmox API calls, physical disk provisioning or cross-tenant access.
+async function isNovaAdmin(req: Request) {
+  if (!req.session.userId) return false;
+  const result = await pool.query('SELECT role FROM users WHERE id = $1 AND active = TRUE', [req.session.userId]);
+  return result.rows[0]?.role === 'admin';
+}
+async function requireNovaAdmin(req: Request, res: Response, next: NextFunction) {
+  try { if (!await isNovaAdmin(req)) return res.status(403).json({error:'Administrator access required'}); next(); }
+  catch { res.status(503).json({error:'Unable to verify administrator access'}); }
+}
+async function nativeRequest(endpoint: string, method = 'GET', body?: unknown) {
+  if (process.env.NOVA_LEGACY_COMPUTE !== 'true') throw new Error('Original NovaCloud VM engine is in development; legacy QEMU/KVM is disabled');
+  const token = process.env.NOVA_AGENT_TOKEN;
+  if (!token) throw new Error('Native compute agent is not configured');
+  const response = await fetch('http://127.0.0.1:9443'+endpoint, {
+    method, headers: {Authorization: 'Bearer '+token, 'Content-Type':'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(endpoint.endsWith('/action') ? 65000 : 35000),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Native compute request failed');
+  return result;
+}
+function mapNativeVm(vm: any) {
+  return {
+    id:vm.id, name:vm.name, status:vm.status, os:vm.iso || 'Blank disk',
+    vcpu:vm.vcpu, memoryGb:vm.memoryMb/1024, storageGb:vm.diskGb,
+    privateIp:'Unavailable', publicIp:'Unavailable', ip:'Unavailable',
+    type:'Legacy lab / '+vm.acceleration.toUpperCase(), zone:'Local lab', region:'local',
+    environment:'Testing', vpc:'Restricted user networking', subnet:'Unavailable',
+    securityPolicy:'Local lab only', hostname:vm.name, created:vm.createdAt, uptime:'Unavailable',
+    cpuUsagePct:0, memUsagePct:0, diskIops:0, networkInMb:0, networkOutMb:0,
+    tags:{provider:'nova-native', acceleration:vm.acceleration}, attachedDisks:[{name:'root',sizeGb:vm.diskGb,type:'qcow2',mount:'Guest-managed'}],snapshots:[]
+  };
+}
+app.get('/api/native/compute', requireNovaAdmin, async (_req,res) => {
+  try { if(originalCompute.configured())return res.json(originalCompute.list()); const [host,images,instances]=await Promise.all([nativeRequest('/v1/host'),nativeRequest('/v1/images'),nativeRequest('/v1/instances')]);res.json({host,images,instances:instances.map(mapNativeVm)}); }
+  catch(e) {res.status(503).json({error:e instanceof Error?e.message:'Agent unavailable'});}
+});
+app.post('/api/native/compute', requireNovaAdmin, async (req,res)=>{
+  try {if(originalCompute.configured())return res.status(201).json(originalCompute.create(req.body));res.status(201).json(mapNativeVm(await nativeRequest('/v1/instances','POST',req.body)));}
+  catch(e){res.status(409).json({error:e instanceof Error?e.message:'Creation failed'});}
+});
+app.post('/api/native/compute/:id/action',requireNovaAdmin,async(req,res)=>{
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(req.params.id)||!['start','stop','restart','delete'].includes(req.body?.action))return res.status(400).json({error:'Invalid action'});
+  if(req.body.action==='delete' && typeof req.body.confirmName!=='string')return res.status(400).json({error:'Confirm the VM name'});
+  try {
+    if(originalCompute.configured())return res.json(await originalCompute.action(req.params.id,req.body.action,req.body.confirmName));
+    const result=await nativeRequest('/v1/instances/'+req.params.id+'/action','POST',{action:req.body.action,confirmName:req.body.confirmName});
+    res.json(req.body.action==='delete'?result:mapNativeVm(result));
+  }
+  catch(e){res.status(409).json({error:e instanceof Error?e.message:'Action failed'});}
+});
+
+// Original VM console: authenticated, same-origin requests, no VNC or external compute engine.
+app.get('/api/native/compute/:id/frame',requireNovaAdmin,(req,res)=>{
+  try {res.set('Cache-Control','no-store').json(originalCompute.frame(req.params.id));}
+  catch{res.status(409).json({error:'Original VM console unavailable'});}
+});
+app.post('/api/native/compute/:id/key',requireNovaAdmin,async(req,res)=>{
+  if(req.get('origin')!==req.protocol+'://'+req.get('host'))return res.status(403).json({error:'Invalid origin'});
+  try{await originalCompute.key(req.params.id,req.body?.key);res.json({ok:true});}
+  catch{res.status(409).json({error:'Keyboard unavailable or queue full'});}
+});
+app.post('/api/native/compute/:id/pointer',requireNovaAdmin,async(req,res)=>{
+  if(req.get('origin')!==req.protocol+'://'+req.get('host'))return res.status(403).json({error:'Invalid origin'});
+  try{await originalCompute.pointer(req.params.id,req.body?.x,req.body?.y,req.body?.buttons);res.json({ok:true});}
+  catch{res.status(409).json({error:'VM pointer unavailable'});}
+});
+// Single-use console tickets are scoped to a running VM, session and browser origin.
+const consoleTickets = new Map<string, { vm: string; user: string; sid: string; origin: string; expires: number }>();
+const consoleId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+app.post('/api/native/compute/:id/console-ticket', requireNovaAdmin, async (req, res) => {
+  const origin = req.get('origin');
+  if (!origin || origin !== req.protocol+'://'+req.get('host') || !consoleId.test(req.params.id))
+    return res.status(400).json({error:'Invalid console request'});
+  for (const [key,value] of consoleTickets) if(value.expires <= Date.now()) consoleTickets.delete(key);
+  if(consoleTickets.size >= 128) return res.status(429).json({error:'Console ticket limit reached'});
+  try {
+    const instances = await nativeRequest('/v1/instances');
+    if (!instances.some((vm: any) => vm.id === req.params.id && vm.status === 'Running'))
+      return res.status(409).json({error:'Start the VM before connecting'});
+    const ticket = crypto.randomBytes(32).toString('hex');
+    consoleTickets.set(ticket,{vm:req.params.id,user:req.session.userId!,sid:req.sessionID,origin,expires:Date.now()+30000});
+    res.set('Cache-Control','no-store').json({ticket});
+  } catch {res.status(503).json({error:'Native console unavailable'});}
+});
+async function consoleAuthorized(sid: string, user: string): Promise<boolean> {
+  const current = await new Promise<session.SessionData | null | undefined>((resolve,reject) =>
+    sessionStore.get(sid,(err,data)=>err?reject(err):resolve(data)));
+  if (!current || current.userId !== user) return false;
+  const result = await pool.query("SELECT id FROM users WHERE id=$1 AND active=TRUE AND role='admin'",[user]);
+  return result.rowCount === 1;
+}
+function installConsoleRelay(server: http.Server) {
+  const wss = new WebSocketServer({noServer:true,maxPayload:1024*1024,perMessageDeflate:false});
+  server.on('upgrade', async (req,socket,head) => {
+    if (!req.url?.startsWith('/api/native/console/')) return;
+    const deny = (status: string) => socket.end('HTTP/1.1 '+status+'\r\nConnection: close\r\n\r\n');
+    socket.on('error',()=>socket.destroy());
+    const match = /^\/api\/native\/console\/([a-f0-9]{64})$/.exec(req.url);
+    const ticket = match && consoleTickets.get(match[1]);
+    if (!ticket || !match || ticket.expires <= Date.now() || req.headers.origin !== ticket.origin)
+      return deny('403 Forbidden');
+    consoleTickets.delete(match[1]);
+    try {
+      if (!await consoleAuthorized(ticket.sid,ticket.user) || process.env.NOVA_LEGACY_COMPUTE !== 'true' || !process.env.NOVA_AGENT_TOKEN)
+        return deny('403 Forbidden');
+    } catch { return deny('503 Service Unavailable'); }
+    if (socket.destroyed) return;
+    wss.handleUpgrade(req,socket,head,ws => {
+      const bridge = createWebSocketStream(ws,{highWaterMark:65536});
+      const agent = http.request({hostname:'127.0.0.1',port:9443,path:'/v1/instances/'+ticket.vm+'/console',
+        headers:{Authorization:'Bearer '+process.env.NOVA_AGENT_TOKEN,Connection:'Upgrade',Upgrade:'nova-vnc'}});
+      let remote: import('node:stream').Duplex | undefined;
+      let closed = false;
+      let checking = false;
+      let alive = true;
+      const cleanup = () => {if(closed)return;closed=true;clearInterval(timer);agent.destroy();remote?.destroy();bridge.destroy();ws.terminate();};
+      const timer = setInterval(async () => {
+        if(!alive) return cleanup();
+        alive=false;ws.ping();
+        if(checking)return;
+        checking=true;
+        try {if(!await consoleAuthorized(ticket.sid,ticket.user)) cleanup();}
+        catch {cleanup();} finally {checking=false;}
+      },15000);
+      ws.on('pong',()=>{alive=true;});
+      ws.on('close',cleanup);ws.on('error',cleanup);bridge.on('error',cleanup);bridge.on('close',cleanup);
+      agent.setTimeout(10000,cleanup);
+      agent.on('error',cleanup);agent.on('response',response=>{response.resume();cleanup();});
+      agent.on('upgrade',(response,upstream,initial)=>{
+        if(closed || response.headers.upgrade !== 'nova-vnc'){upstream.destroy();cleanup();return;}
+        remote=upstream;upstream.setTimeout(0);upstream.on('error',cleanup);upstream.on('close',cleanup);
+        if(initial.length) bridge.write(initial);
+        upstream.pipe(bridge);bridge.pipe(upstream);
+      });
+      agent.end();
+    });
+  });
+}
+
 app.get('/api/dashboard', requireAuth, async (_req, res) => {
   try { await syncProxmoxInventory(); } catch (error) { console.error('Proxmox sync failed', error); }
   const [resources, activity] = await Promise.all([
@@ -331,8 +480,18 @@ app.get('/api/dashboard', requireAuth, async (_req, res) => {
                        created_at AS timestamp FROM activity_events ORDER BY created_at DESC LIMIT 20`),
   ]);
   const byType = (type: string) => resources.rows.filter((row) => row.type === type).map((row) => ({ id: row.id, ...row.data }));
+  let nativeVms: any[] = [];
+  let nativeComputeError: string | null = null;
+  if (originalCompute.configured() && await isNovaAdmin(_req)) {
+    try {nativeVms=originalCompute.list().instances;}
+    catch {nativeComputeError='Original NovaCloud engine unavailable';}
+  } else if (process.env.NOVA_LEGACY_COMPUTE === 'true' && process.env.NOVA_AGENT_TOKEN && await isNovaAdmin(_req)) {
+    try {nativeVms=(await nativeRequest('/v1/instances')).map(mapNativeVm);}
+    catch {nativeComputeError='Native agent unavailable; VM state is unknown';}
+  }
   res.json({
-    vms: byType('vm'),
+    vms: [...byType('vm'), ...nativeVms],
+    nativeComputeError,
     applications: byType('application'),
     databases: byType('database'),
     storage: byType('storage'),
@@ -410,7 +569,11 @@ async function startServer() {
     app.use(express.static(distPath));
     app.get('*', (_req, res) => res.sendFile(path.join(distPath, 'index.html')));
   }
-  app.listen(port, '127.0.0.1', () => console.log(`Cyverax Nova listening on http://127.0.0.1:${port}`));
+  const server = app.listen(port, '127.0.0.1', () => console.log(`Cyverax Nova listening on http://127.0.0.1:${port}`));
+  server.on('close',()=>originalCompute.close());
+  process.once('SIGTERM',()=>{originalCompute.close();server.close(()=>process.exit(0));});
+  process.once('SIGINT',()=>{originalCompute.close();server.close(()=>process.exit(0));});
+  installConsoleRelay(server);
 }
 
 startServer().catch((error) => {

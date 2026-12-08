@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { TopNav } from './components/TopNav';
 import { LeftSidebar } from './components/LeftSidebar';
 import { CommandPalette } from './components/CommandPalette';
@@ -78,6 +78,8 @@ export default function App() {
 
   // Domain Data State
   const [vms, setVms] = useState<VMInstance[]>([]);
+  const pendingVmActions = useRef(new Set<string>());
+  const [busyVmIds, setBusyVmIds] = useState<string[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [applications, setApplications] = useState<ApplicationItem[]>([]);
   const [databases, setDatabases] = useState<DatabaseItem[]>([]);
@@ -91,6 +93,7 @@ export default function App() {
     if (!response.ok) throw new Error('Unable to load dashboard');
     const data = await response.json();
     setVms(data.vms || []);
+    if (data.nativeComputeError) console.warn(data.nativeComputeError);
     setApplications(data.applications || []);
     setDatabases(data.databases || []);
     setStorage(data.storage || []);
@@ -116,6 +119,7 @@ export default function App() {
   // Keyboard Shortcuts (Ctrl+K, `)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-nova-console]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
@@ -129,26 +133,50 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleToggleVmStatus = (vmId: string) => {
-    setVms((prev) =>
-      prev.map((vm) => {
-        if (vm.id === vmId) {
-          const nextStatus = vm.status === 'Running' ? 'Stopped' : 'Running';
-          return { ...vm, status: nextStatus };
-        }
-        return vm;
-      })
-    );
-    if (selectedVM && selectedVM.id === vmId) {
-      setSelectedVM((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: prev.status === 'Running' ? 'Stopped' : 'Running',
-            }
-          : null
-      );
+  const handleVmAction = async (vmId: string, action: 'start' | 'stop' | 'restart' | 'delete', confirmName?: string) => {
+    const vm = vms.find(item => item.id === vmId);
+    if (!vm || vm.tags?.provider !== 'nova-native') {
+      window.alert('Lifecycle actions are not connected for this inventory provider.');
+      return;
     }
+    if(pendingVmActions.current.has(vmId))return;
+    pendingVmActions.current.add(vmId);
+    setBusyVmIds([...pendingVmActions.current]);
+    try {
+      const response = await fetch('/api/native/compute/'+encodeURIComponent(vmId)+'/action', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,confirmName})
+      });
+      const result=await response.json();
+      if(!response.ok)throw new Error(result.error || 'VM operation failed');
+      if(action==='delete'){
+        if(result.archived!==true || result.id!==vmId)throw new Error('VM deletion was not confirmed by the agent');
+        setVms(prev=>prev.filter(item=>item.id!==vmId));
+        setSelectedVM(prev=>prev?.id===vmId?null:prev);
+      }else{
+        setVms(prev=>prev.map(item=>item.id===vmId?result:item));
+        setSelectedVM(prev=>prev?.id===vmId?result:prev);
+      }
+    } catch(error){
+      // A shutdown may have succeeded even if the restart failed. Re-read native state.
+      try{
+        const fresh=await fetch('/api/native/compute');
+        if(fresh.ok){
+          const {instances}=await fresh.json();
+          if(Array.isArray(instances)){
+            setVms(prev=>[...prev.filter(item=>item.tags?.provider!=='nova-native'),...instances]);
+            setSelectedVM(prev=>prev?.tags?.provider==='nova-native'?(instances.find(item=>item.id===prev.id)||null):prev);
+          }
+        }
+      }catch{}
+      window.alert(error instanceof Error?error.message:'VM operation failed');
+    }finally{
+      pendingVmActions.current.delete(vmId);
+      setBusyVmIds([...pendingVmActions.current]);
+    }
+  };
+  const handleToggleVmStatus = (vmId: string) => {
+    const vm=vms.find(item=>item.id===vmId);
+    if(vm)void handleVmAction(vmId,vm.status==='Running'?'stop':'start');
   };
 
   const handleNavigate = (view: ActiveView, subTab?: string) => {
@@ -209,6 +237,9 @@ export default function App() {
                 vm={selectedVM}
                 onBack={() => setSelectedVM(null)}
                 onToggleStatus={handleToggleVmStatus}
+                onRestart={id=>void handleVmAction(id,'restart')}
+                onDelete={(id,name)=>void handleVmAction(id,'delete',name)}
+                busy={busyVmIds.includes(selectedVM.id)}
                 themeMode={themeMode}
               />
             ) : activeView === 'home' ? (

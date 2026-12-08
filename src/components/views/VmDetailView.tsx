@@ -26,11 +26,15 @@ import {
   X,
 } from 'lucide-react';
 import { VMInstance } from '../../types';
+import { NativeVmConsole } from './NativeVmConsole';
 
 interface VmDetailViewProps {
   vm: VMInstance;
   onBack: () => void;
   onToggleStatus: (id: string) => void;
+  onRestart: (id: string) => void;
+  onDelete: (id: string, name: string) => void;
+  busy: boolean;
   themeMode: 'dark' | 'light';
 }
 
@@ -49,8 +53,12 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
   vm,
   onBack,
   onToggleStatus,
+  onRestart,
+  onDelete,
+  busy,
   themeMode,
 }) => {
+  const nativeLab = vm.tags?.provider === 'nova-native';
   const [activeTab, setActiveTab] = useState<TabKey>('overview');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [snapshots, setSnapshots] = useState(vm.snapshots);
@@ -220,8 +228,11 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
           </div>
 
           {/* Action Buttons from Brief */}
+          {busy && <p role="status" className="text-xs text-slate-400">VM operation in progress…</p>}
           <div className="flex flex-wrap items-center gap-2">
             <button
+              disabled={busy}
+              aria-busy={busy}
               onClick={() => onToggleStatus(vm.id)}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
                 vm.status === 'Running'
@@ -245,8 +256,10 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
             </button>
 
             <button
+              disabled={busy || (nativeLab && vm.status !== 'Running')}
               onClick={() => {
-                showToast(`Instance ${vm.name} restart signal issued via ACPI/Nova API.`);
+                if(!nativeLab){showToast('Restart is not available for this inventory provider.');return;}
+                onRestart(vm.id);
               }}
               className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
                 isLight
@@ -272,6 +285,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
 
             <button
               onClick={() => {
+                if (nativeLab) { showToast('Guest SSH address is not available in the lab network.'); return; }
                 copyToClipboard(`ssh -i ~/.ssh/cyverax_id_ed25519 ubuntu@${vm.publicIp}`, 'ssh');
                 showToast(`SSH connection string copied: ssh -i ~/.ssh/cyverax_id_ed25519 ubuntu@${vm.publicIp}`);
               }}
@@ -287,6 +301,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
 
             <button
               onClick={() => {
+                if (nativeLab) { showToast('Native snapshots are not connected yet.'); return; }
                 setActiveTab('snapshots');
                 setIsCreatingSnapshot(true);
               }}
@@ -301,10 +316,13 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
             </button>
 
             <button
+              disabled={busy || (nativeLab && vm.status === 'Running')}
               onClick={() => {
-                if (confirm(`Are you sure you want to terminate instance ${vm.name}?`)) {
-                  onBack();
-                }
+                if(!nativeLab){showToast('Deletion is not available for this inventory provider.');return;}
+                const confirmation=window.prompt('Type '+vm.name+' to delete this stopped VM from inventory. Its disk is retained for recovery.');
+                if(confirmation===null)return;
+                if(confirmation!==vm.name){showToast('VM name did not match. Nothing was deleted.');return;}
+                onDelete(vm.id,confirmation);
               }}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-500 hover:text-red-600 bg-red-500/10 hover:bg-red-500/20 rounded-md border border-red-500/30 transition-colors cursor-pointer"
             >
@@ -335,7 +353,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
           return (
             <button
               key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => nativeLab && !['overview','console'].includes(tab.key) ? showToast('This tab is not connected to native compute yet.') : setActiveTab(tab.key)}
               className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 isActive
                   ? 'border-cyan-500 text-cyan-500 font-semibold'
@@ -379,15 +397,15 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">vCPU Allocation</span>
-                  <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{vm.vcpu} vCPU (Dedicated AMD EPYC)</span>
+                  <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{vm.vcpu} vCPU</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">System Memory</span>
-                  <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{vm.memoryGb} GB DDR5 ECC</span>
+                  <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{vm.memoryGb} GB</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Boot Storage</span>
-                  <span className={`font-mono ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>{vm.storageGb} GB NVMe Gen4</span>
+                  <span className={`font-mono ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>{vm.storageGb} GB</span>
                 </div>
               </div>
             </div>
@@ -484,7 +502,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-slate-400">CPU Usage</span>
-                  <span className="font-mono font-bold text-cyan-500">{vm.cpuUsagePct}%</span>
+                  <span className="font-mono font-bold text-cyan-500">{nativeLab ? 'Unavailable' : vm.cpuUsagePct+'%'}</span>
                 </div>
                 <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-100' : 'bg-slate-800'}`}>
                   <div className="bg-cyan-500 h-full" style={{ width: `${vm.cpuUsagePct}%` }} />
@@ -494,7 +512,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-slate-400">Memory Usage</span>
-                  <span className="font-mono font-bold text-indigo-500">{vm.memUsagePct}%</span>
+                  <span className="font-mono font-bold text-indigo-500">{nativeLab ? 'Unavailable' : vm.memUsagePct+'%'}</span>
                 </div>
                 <div className={`w-full h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-100' : 'bg-slate-800'}`}>
                   <div className="bg-indigo-500 h-full" style={{ width: `${vm.memUsagePct}%` }} />
@@ -504,7 +522,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
               <div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-slate-400">Disk IOPS</span>
-                  <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{vm.diskIops} IOPS</span>
+                  <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>{nativeLab ? 'Unavailable' : vm.diskIops+' IOPS'}</span>
                 </div>
                 <div className="text-[11px] text-slate-500 font-mono">NVMe Direct Queue</div>
               </div>
@@ -513,7 +531,7 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-slate-400">Network Throughput</span>
                   <span className="font-mono font-bold text-emerald-500">
-                    {vm.networkInMb}M in / {vm.networkOutMb}M out
+                    {nativeLab ? 'Unavailable' : vm.networkInMb+'M in / '+vm.networkOutMb+'M out'}
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 font-mono">10 Gbps Virtual NIC</div>
@@ -766,7 +784,8 @@ export const VmDetailView: React.FC<VmDetailViewProps> = ({
       )}
 
       {/* TAB CONTENT: 6. CONSOLE */}
-      {activeTab === 'console' && (
+      {activeTab === 'console' && nativeLab && <NativeVmConsole id={vm.id} name={vm.name} running={vm.status === 'Running'} />}
+      {activeTab === 'console' && !nativeLab && (
         <div className={`p-4 rounded-xl border font-mono text-xs ${
           isLight ? 'bg-slate-900 text-slate-200 border-slate-700 shadow-xs' : 'bg-slate-950 border-slate-800'
         }`}>
