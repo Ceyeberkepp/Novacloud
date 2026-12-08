@@ -767,6 +767,25 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             if(product< -32768||product>32767)v->flags|=CF|OF;
             break;
         }
+        // 386 real-mode near conditional branches and byte extension.
+        case 0x0f:{
+            uint8_t ext=fetch8(v);
+            if(ext>=0x80&&ext<=0x8f){
+                int16_t displacement=(int16_t)fetch16(v);
+                if(condition(v,ext&15u))v->ip=(uint16_t)(v->ip+displacement);
+            }else if(ext>=0x90&&ext<=0x9f){
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                write_operand(v,rm,false,condition(v,ext&15u)?1u:0u);
+            }else if(ext==0xb6||ext==0xbe){
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                uint16_t value=read_operand(v,rm,false);
+                if(ext==0xbe&&(value&0x80u))value|=0xff00u;
+                v->regs[(m>>3)&7u]=value;
+            }else goto unsupported;
+            break;
+        }
         case 0x90: break;
         case 0xf4: v->halted=true;return NOVA_HALTED;
         case 0x04: set8(v,0,(uint8_t)alu(v,get8(v,0),fetch8(v),8,false));break;
