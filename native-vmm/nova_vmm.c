@@ -783,6 +783,17 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 uint16_t value=read_operand(v,rm,false);
                 if(ext==0xbe&&(value&0x80u))value|=0xff00u;
                 v->regs[(m>>3)&7u]=value;
+            }else if(ext==0xaf){
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                unsigned reg=(m>>3)&7u;
+                uint16_t a=v->regs[reg],b=read_operand(v,rm,true);
+                int32_t lhs=a>=32768u?(int32_t)a-65536:(int32_t)a;
+                int32_t rhs=b>=32768u?(int32_t)b-65536:(int32_t)b;
+                int32_t product=lhs*rhs;
+                v->regs[reg]=(uint16_t)product;
+                v->flags&=(uint16_t)~(CF|OF);
+                if(product< -32768||product>32767)v->flags|=CF|OF;
             }else goto unsupported;
             break;
         }
