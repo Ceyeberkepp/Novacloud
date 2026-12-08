@@ -105,7 +105,7 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&memcmp(image+512,stage2,sizeof(stage2))==0);
     // EDD detection and extended disk addressing packet.
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4100;v->regs[NOVA_BX]=0x55aa;v->regs[NOVA_DX]=0x80;
-    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&v->regs[NOVA_BX]==0xaa55&&v->regs[NOVA_CX]==1);
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&v->regs[NOVA_BX]==0xaa55&&v->regs[NOVA_CX]==5);
     const uint8_t dap[]={16,0,1,0,0,0x90,0,0,1,0,0,0,0,0,0,0};
     memcpy(v->ram+0x600,dap,sizeof(dap));
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4200;v->regs[NOVA_SI]=0x600;
@@ -352,6 +352,26 @@ int main(void){
     assert(nova_console_pointer(v,0,0,0)&&v->mouse_x==10&&v->mouse_y==0&&other->mouse_buttons==0);
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=7;v->regs[NOVA_CX]=100;v->regs[NOVA_DX]=2;
     assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->mouse_min_x==10&&v->mouse_max_x==109);
+    // Bootloader hardware discovery reflects only the virtual machine.
+    const uint8_t discover[]={0xcd,0x11,0xcd,0x12,0xcd,0x15,0xf4};
+    load(v,discover,sizeof(discover));
+    assert(v->ram[0x410]==0x20&&v->ram[0x413]==0x80&&v->ram[0x414]==2);
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0x20);
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==640);
+    v->regs[NOVA_AX]=0x8800;v->flags|=1;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0&&!(v->flags&1));
+    uint8_t edd_image[1536]={0xcd,0x13,0xf4};
+    edd_image[510]=0x55;edd_image[511]=0xaa;
+    assert(nova_load_disk_image(v,edd_image,sizeof(edd_image))&&v->ram[0x475]==1);
+    v->regs[NOVA_AX]=0x4800;v->regs[NOVA_SI]=0x8000;v->ram[0x8000]=30;v->ram[0x801a]=0xcc;
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1));
+    assert(v->ram[0x8000]==26&&v->ram[0x8004]==1&&v->ram[0x8008]==16&&v->ram[0x800c]==63);
+    assert(v->ram[0x8010]==3&&v->ram[0x8018]==0&&v->ram[0x8019]==2&&v->ram[0x801a]==0xcc);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4800;v->regs[NOVA_SI]=0x8100;v->ram[0x8100]=25;v->ram[0x8102]=0xcc;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x8100]==25&&v->ram[0x8102]==0xcc);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4800;v->regs[NOVA_SI]=0xfff0;v->ram[0xfff0]=26;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0xfff0]==26);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }
+

@@ -70,6 +70,9 @@ bool nova_console_pointer(nova_vm *v,unsigned x,unsigned y,unsigned buttons){
 }
 void nova_reset(nova_vm *v) {
     memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;v->video_mode=3;text_clear(v);palette_reset(v);mouse_reset(v);
+    // BIOS data area mirrors the fixed, guest-visible machine configuration.
+    v->ram[0x410]=0x20; // 80-column color display, no floppy or coprocessor
+    v->ram[0x413]=0x80;v->ram[0x414]=0x02; // 640 KiB conventional RAM
 }
 bool nova_load_boot_sector(nova_vm *v,const uint8_t *b,size_t n) {
     if(!b || n!=512 || b[510]!=0x55 || b[511]!=0xaa) return false;
@@ -78,7 +81,7 @@ bool nova_load_boot_sector(nova_vm *v,const uint8_t *b,size_t n) {
 bool nova_load_disk_image(nova_vm *v,const uint8_t *image,size_t len) {
     if(!image || len<512 || len>NOVA_MAX_DISK_SIZE || len%512 ||
        !nova_load_boot_sector(v,image,512)) return false;
-    v->disk=image;v->disk_len=len;v->regs[NOVA_DX]=0x80;return true;
+    v->disk=image;v->disk_len=len;v->regs[NOVA_DX]=0x80;v->ram[0x475]=1;return true;
 }
 bool nova_load_writable_disk_image(nova_vm *v,uint8_t *image,size_t len){
     if(!nova_load_disk_image(v,image,len))return false;
@@ -306,6 +309,14 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x10)return video_bios(v);
     if(irq==0x16)return keyboard_bios(v);
     if(irq==0x33)return mouse_bios(v);
+    if(irq==0x11){v->regs[NOVA_AX]=0x20;return NOVA_BUDGET;}
+    if(irq==0x12){v->regs[NOVA_AX]=640;return NOVA_BUDGET;}
+    if(irq==0x15){
+        // No extended memory: the original machine has a 20-bit address bus.
+        if(get8(v,4)==0x88){v->regs[NOVA_AX]=0;v->flags&=(uint16_t)~CF;}
+        else {set8(v,4,0x86);v->flags|=CF;}
+        return NOVA_BUDGET;
+    }
     if(irq!=0x13)return NOVA_UNSUPPORTED;
     uint8_t fn=get8(v,4);
     if(!v->disk || get8(v,2)!=0x80){set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;}
@@ -326,7 +337,25 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         set8(v,6,15);set8(v,2,1);disk_status(v,0);return NOVA_BUDGET;
     }
     if(fn==0x41 && v->regs[NOVA_BX]==0x55aa){
-        v->regs[NOVA_BX]=0xaa55;v->regs[NOVA_CX]=1;disk_status(v,0);set8(v,4,0x30);return NOVA_BUDGET;
+        v->regs[NOVA_BX]=0xaa55;v->regs[NOVA_CX]=5;disk_status(v,0);set8(v,4,0x30);return NOVA_BUDGET;
+    }
+    if(fn==0x48){
+        // EDD 1.x drive parameter packet, 26 bytes; no host disk information.
+        uint16_t seg=v->seg[NOVA_DS],off=v->regs[NOVA_SI];
+        const unsigned packet_size=26;
+        size_t start=physical(seg,off);
+        if((uint32_t)off+packet_size>65536u||start+packet_size>NOVA_RAM_SIZE||
+           read16(v,seg,off)<packet_size){disk_status(v,1);return NOVA_BUDGET;}
+        uint8_t packet[26]={26,0};
+        uint32_t cylinders=(uint32_t)((v->disk_len/512u+1007u)/1008u);
+        uint64_t sectors=v->disk_len/512u;
+        // Geometry is synthetic and may contain a partial last cylinder.
+        packet[4]=(uint8_t)cylinders;packet[5]=(uint8_t)(cylinders>>8);
+        packet[8]=16;packet[12]=63;
+        for(unsigned i=0;i<8;i++)packet[16+i]=(uint8_t)(sectors>>(8u*i));
+        packet[24]=0;packet[25]=2; // 512-byte logical sectors
+        memcpy(v->ram+start,packet,sizeof(packet));
+        disk_status(v,0);return NOVA_BUDGET;
     }
     if(fn==0x42||fn==0x43){
         bool write=fn==0x43;
@@ -748,3 +777,4 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
     }
     return NOVA_BUDGET;
 }
+

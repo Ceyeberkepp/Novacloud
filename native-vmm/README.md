@@ -82,3 +82,7 @@ Set `NOVA_NATIVE_STATE_DIR` to an existing service-owned directory with mode 070
 ### Offline disk snapshots
 
 Persistent native VMs support up to eight named disk snapshots. Stop the VM before creation, restoration or deletion. Each snapshot stores the private raw disk and a SHA-256 digest alongside metadata; restoration verifies the digest and replaces the disk atomically. Snapshots survive service restart and are removed with their VM. This is disk-only, not a live RAM/device checkpoint, and assumes a single controller owns the state directory. The existing Snapshots tab and header button now invoke the authenticated native API rather than simulate operations.
+
+### Native boot hardware discovery
+
+The firmware now initializes the BIOS data area with conventional memory and display equipment information, and reports the virtual boot drive count. INT 11h and 12h return equipment and conventional memory; INT 15h AH=88h reports zero extended memory since the interpreter is still limited to a 20-bit address bus. INT 13h AH=48h supplies a bounded 26-byte extended drive parameter packet with virtual sector count, synthetic geometry and 512-byte sector size. No host memory or host disk information is exposed. E820, protected mode, and modern OS boot remain separate work.
