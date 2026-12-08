@@ -105,7 +105,7 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [nativeForm, setNativeForm] = useState(false);
-  const [nativeOptions,setNativeOptions] = useState<{images:string[];host:{acceleration:string}}|null>(null);
+  const [nativeOptions,setNativeOptions] = useState<{images:string[];host:{acceleration:string;persistentStorage?:boolean}}|null>(null);
   const [nativeBusy,setNativeBusy] = useState(false);
   const [nativeError,setNativeError] = useState('');
 
@@ -242,7 +242,7 @@ export const ComputeView: React.FC<ComputeViewProps> = ({
             <label className="block text-xs">Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,62}" className="block w-full rounded border p-2 bg-transparent" /></label>
             {nativeOptions.host.acceleration==='nova-interpreter'?<>
               <input type="hidden" name="vcpu" value="1"/><input type="hidden" name="memoryMb" value="1"/><input type="hidden" name="diskGb" value="0"/>
-              <p className="text-xs text-slate-400">1 vCPU · 1 MiB RAM · read-only raw boot disk</p>
+              <p className="text-xs text-slate-400">1 vCPU · 1 MiB RAM · {nativeOptions.host.persistentStorage?'private persistent raw disk':'read-only raw boot disk'}</p>
             </>:<>
               <label className="block text-xs">vCPU<input name="vcpu" type="number" min="1" max="32" defaultValue="2" required className="block w-full rounded border p-2 bg-transparent" /></label>
               <label className="block text-xs">RAM (MiB)<input name="memoryMb" type="number" min="512" max="65536" defaultValue="2048" required className="block w-full rounded border p-2 bg-transparent" /></label>

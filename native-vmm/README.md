@@ -74,3 +74,7 @@ The virtual machine now accepts normalized absolute pointer positions and a thre
 ### Durable native disk mode
 
 An operator can launch `nova-vmm --console-persistent /private/instance/disk.raw` to enable exclusive, host-backed writes to that one private regular file. The worker locks the file, validates the boot image, writes only dirty sectors using its pre-opened descriptor, and calls fsync before reporting each completed run slice. `disk-flush` explicitly flushes outstanding writes. Read-only and memory-only modes are unchanged. A failed writeback stops the worker; this is not a crash-atomic journaling filesystem or a snapshot system. Never point persistent mode at a shared template or host device.
+
+### Persistent VM inventory and private disks
+
+Set `NOVA_NATIVE_STATE_DIR` to an existing service-owned directory with mode 0700, separate from the administrator-managed image library. Native VM creation copies the selected template to an exclusive per-instance directory and stores durable metadata. A service restart restores stopped instances and their private disk files without needing the original template. Guest writes use the persistent worker mode; lifecycle stop/restart waits for the worker's quit acknowledgement. Delete requires the matching name and removes only that instance directory. No automatic start, multi-controller coordination, snapshots, crash-atomic multi-sector transactions or storage provisioning beyond the bounded image size yet. Without this setting, the previous ephemeral read-only prototype remains available.

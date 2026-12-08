@@ -5,11 +5,23 @@ const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(?:img|bin|raw)$/i;
 const MAX = 16 * 1024 * 1024;
+const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const NAME=/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+function syncDir(dir){const fd=fs.openSync(dir,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY);try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+function privateEntry(file,isDir){
+  const st=fs.lstatSync(file);
+  if((isDir?!st.isDirectory():!st.isFile())||st.uid!==process.getuid()||(st.mode&0o077))throw new Error('Native VM state must be private to service user');
+  return st;
+}
+function writePrivate(file,bytes){
+  const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+}
 class NativeWorker {
-  constructor(bin, image) {
+  constructor(bin, image, persistent=false) {
     this.pending = null; this.buffer = ''; this.dead = false; this.queue = 0;
     this.chain = Promise.resolve();
-    this.child = spawn(bin, ['--console', image], {stdio:['pipe','pipe','ignore'],env:{PATH:'/usr/bin:/bin',LANG:'C'}});
+    this.child = spawn(bin, [persistent?'--console-persistent':'--console', image], {stdio:['pipe','pipe','ignore'],env:{PATH:'/usr/bin:/bin',LANG:'C'}});
+    this.exited=new Promise(resolve=>this.child.once('close',resolve));
     this.child.stdout.setEncoding('ascii');
     this.child.stdout.on('data', chunk => {
       this.buffer += chunk;
@@ -22,7 +34,7 @@ class NativeWorker {
       }
     });
     this.child.on('error', err=>this.close(err));
-    this.child.on('exit', ()=>this.close(new Error('VM worker exited')));
+    this.child.on('close', ()=>this.close(new Error('VM worker exited')));
     this.child.stdin.on('error', err=>this.close(err));
     this.ready=this.wait().then(line=>{if(line!=='NOVA-CONSOLE 1')throw new Error('Invalid worker protocol');});
   }
@@ -49,7 +61,7 @@ class NativeWorker {
   }
 }
 class OriginalCompute {
-  constructor() {this.instances=new Map();}
+  constructor() {this.instances=new Map();this.stateRoot=undefined;}
   configured(){return Boolean(process.env.NOVA_NATIVE_IMAGE_DIR);}
   config(){
     if(!this.configured())throw new Error('Set NOVA_NATIVE_IMAGE_DIR and build native-vmm first');
@@ -59,6 +71,60 @@ class OriginalCompute {
     if(!fs.statSync(root).isDirectory()||!fs.statSync(bin).isFile())throw new Error('Invalid native VM configuration');
     fs.accessSync(bin,fs.constants.X_OK);
     return {root,bin};
+  }
+  state(){
+    const configured=process.env.NOVA_NATIVE_STATE_DIR;
+    if(!configured){
+      if(this.stateRoot)throw new Error('Native state configuration changed; restart required');
+      return null;
+    }
+    this.config();
+    privateEntry(configured,true);
+    const root=fs.realpathSync(configured);
+    if(this.stateRoot){
+      if(root!==this.stateRoot)throw new Error('Native state configuration changed; restart required');
+      return root;
+    }
+    if(this.instances.size)throw new Error('Restart service before enabling native persistence');
+    const restored=new Map();
+    for(const id of fs.readdirSync(root)){
+      if(!ID.test(id))continue;
+      if(restored.size>=8)throw new Error('Native VM state limit exceeded');
+      const dir=path.join(root,id);privateEntry(dir,true);
+      const metadata=path.join(dir,'meta.json'),st=privateEntry(metadata,false);
+      if(st.size>4096)throw new Error('Invalid native VM metadata');
+      const v=JSON.parse(fs.readFileSync(metadata,'utf8'));
+      const disk=path.join(dir,'disk.raw'),diskStat=privateEntry(disk,false);
+      if(v.id!==id||typeof v.name!=='string'||!NAME.test(v.name)||typeof v.image!=='string'||!IMAGE.test(v.image)||
+          !Number.isInteger(v.size)||v.size<512||v.size>MAX||v.size%512||diskStat.size!==v.size||
+          typeof v.created!=='string'||!Number.isFinite(Date.parse(v.created)))throw new Error('Invalid native VM metadata');
+      restored.set(id,this.instance(v,disk));
+    }
+    this.instances=restored;this.stateRoot=root;return root;
+  }
+  instance(meta,disk=null){
+    return {...meta,disk,worker:null,timer:null,frame:null,state:'Stopped',busy:false,generation:0,actionBusy:false};
+  }
+  provision(root,meta,image){
+    const staging=fs.mkdtempSync(path.join(root,'.creating-'));
+    try{
+      const fd=fs.openSync(image.file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+      let data;
+      try{
+        const st=fs.fstatSync(fd);
+        if(!st.isFile()||st.size!==meta.size)throw new Error('Boot image changed');
+        data=Buffer.alloc(meta.size);
+        let off=0;
+        while(off<data.length){const n=fs.readSync(fd,data,off,data.length-off,off);if(!n)throw new Error('Boot image truncated');off+=n;}
+        if(data[510]!==0x55||data[511]!==0xaa)throw new Error('Boot image changed');
+      }finally{fs.closeSync(fd);}
+      writePrivate(path.join(staging,'disk.raw'),data);
+      writePrivate(path.join(staging,'meta.json'),JSON.stringify(meta)+'\n');
+      syncDir(staging);
+      const target=path.join(root,meta.id);
+      fs.renameSync(staging,target);syncDir(root);
+      return path.join(target,'disk.raw');
+    }catch(e){fs.rmSync(staging,{recursive:true,force:true});throw e;}
   }
   image(name){
     if(typeof name!=='string'||!IMAGE.test(name))throw new Error('Select a raw boot image');
@@ -74,9 +140,9 @@ class OriginalCompute {
     return {file,bin,size:stat.size};
   }
   list(){
-    const {root}=this.config();
+    const {root}=this.config();const persistentStorage=Boolean(this.state());
     const images=fs.readdirSync(root).filter(name=>{try{this.image(name);return true;}catch{return false;}});
-    return {host:{acceleration:'nova-interpreter'},images,instances:Array.from(this.instances.values(),v=>this.view(v))};
+    return {host:{acceleration:'nova-interpreter',persistentStorage},images,instances:Array.from(this.instances.values(),v=>this.view(v))};
   }
   view(v){
     return {id:v.id,name:v.name,status:v.worker&&!v.worker.dead?'Running':'Stopped',os:v.image,
@@ -84,26 +150,44 @@ class OriginalCompute {
       type:'NovaCloud native interpreter',zone:'Local',region:'local',environment:'Testing',
       vpc:'Isolated (no networking)',subnet:'Unavailable',securityPolicy:'Administrator-only prototype',hostname:v.name,
       created:v.created,uptime:'Unavailable',cpuUsagePct:0,memUsagePct:0,diskIops:0,networkInMb:0,networkOutMb:0,
-      tags:{provider:'nova-native',acceleration:'nova-interpreter'},attachedDisks:[{name:'root',sizeGb:v.size/1073741824,type:'raw read-only',mount:'Guest-managed'}],snapshots:[]};
+      tags:{provider:'nova-native',acceleration:'nova-interpreter'},attachedDisks:[{name:'root',sizeGb:v.size/1073741824,type:v.disk?'raw persistent':'raw read-only',mount:'Guest-managed'}],snapshots:[]};
   }
-  get(id){const v=this.instances.get(id);if(!v)throw new Error('VM not found');return v;}
+  get(id){this.state();const v=this.instances.get(id);if(!v)throw new Error('VM not found');return v;}
   create(body){
-    this.config();
+    this.config();const root=this.state();
     if(this.instances.size>=8)throw new Error('Native VM limit reached');
-    if(typeof body?.name!=='string'||!(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/).test(body.name))throw new Error('Invalid VM name');
+    if(typeof body?.name!=='string'||!NAME.test(body.name))throw new Error('Invalid VM name');
     if(body.vcpu!==1||body.memoryMb!==1)throw new Error('This native prototype supports 1 vCPU and 1 MiB RAM');
     const image=this.image(body.iso);
-    const vm={id:randomUUID(),name:body.name,image:body.iso,size:image.size,created:new Date().toISOString(),worker:null,timer:null,frame:null,state:'Stopped',busy:false,generation:0};
+    const meta={id:randomUUID(),name:body.name,image:body.iso,size:image.size,created:new Date().toISOString()};
+    const vm=this.instance(meta,root?this.provision(root,meta,image):null);
     this.instances.set(vm.id,vm);return this.view(vm);
   }
   stop(v){
     v.generation++;clearInterval(v.timer);v.timer=null;v.worker?.close();v.worker=null;v.state='Stopped';v.frame=null;v.busy=false;
   }
+  async gracefulStop(v){
+    const worker=v.worker;
+    v.generation++;clearInterval(v.timer);v.timer=null;v.state='Stopping';
+    try{
+      if(worker&&!worker.dead){
+        await worker.chain;
+        if(worker.dead&&v.disk)throw new Error('Native VM worker exited before storage flush');
+        if(!worker.dead){
+          if(await worker.command('quit')!=='OK quit')throw new Error('Native VM disk flush failed');
+          const timer=setTimeout(()=>worker.close(),3000);
+          try{if(await worker.exited!==0)throw new Error('Native VM worker did not exit cleanly');}finally{clearTimeout(timer);}
+        }
+      }
+    }finally{this.stop(v);}
+  }
   async start(v){
     if(v.worker&&!v.worker.dead)return;
     this.stop(v);
-    const {file,bin}=this.image(v.image);
-    const worker=new NativeWorker(bin,file), generation=v.generation;
+    let file,bin;
+    if(v.disk){bin=this.config().bin;privateEntry(v.disk,false);file=v.disk;}
+    else ({file,bin}=this.image(v.image));
+    const worker=new NativeWorker(bin,file,Boolean(v.disk)), generation=v.generation;
     v.worker=worker;v.state='Booting';
     try{
       await worker.ready;
@@ -118,6 +202,7 @@ class OriginalCompute {
         v.busy=true;
         try{
           const line=await worker.command('run 4000');
+          if(v.generation!==generation)return;
           const match=/^STATE ([0-5]) \d+ [0-9a-f]{4}:[0-9a-f]{4} [0-9a-f]{2}$/.exec(line);
           if(!match)throw new Error('Invalid VM state');
           const states=['Halted','Running','Unsupported instruction','I/O fault','Output full','Waiting for input'];
@@ -142,17 +227,31 @@ class OriginalCompute {
   }
   async action(id,action,confirmName){
     const v=this.get(id);
-    if(action==='delete'){if(v.name!==confirmName)throw new Error('Confirm VM name');this.stop(v);this.instances.delete(id);return {deleted:true};}
-    if(action==='stop')this.stop(v);
-    else if(action==='start')await this.start(v);
-    else if(action==='restart'){this.stop(v);await this.start(v);}
-    else throw new Error('Invalid action');
-    return this.view(v);
+    if(v.actionBusy)throw new Error('VM lifecycle operation in progress');
+    v.actionBusy=true;
+    try{
+      if(action==='delete'){
+        if(v.name!==confirmName)throw new Error('Confirm VM name');
+        await this.gracefulStop(v);
+        if(v.disk){
+          const root=this.state(),dir=path.join(root,id),tombstone=path.join(root,'.deleted-'+id);
+          fs.renameSync(dir,tombstone);syncDir(root);
+          this.instances.delete(id);
+          fs.rmSync(tombstone,{recursive:true,force:true});syncDir(root);
+        }else this.instances.delete(id);
+        return {deleted:true};
+      }
+      if(action==='stop')await this.gracefulStop(v);
+      else if(action==='start')await this.start(v);
+      else if(action==='restart'){await this.gracefulStop(v);await this.start(v);}
+      else throw new Error('Invalid action');
+      return this.view(v);
+    }finally{v.actionBusy=false;}
   }
   frame(id){const v=this.get(id);if(!v.worker||v.worker.dead)throw new Error('VM is stopped');return {state:v.state,frame:v.frame};}
   async key(id,key){
     const v=this.get(id);
-    if(!Number.isInteger(key)||key<1||key>65535||!v.worker||v.worker.dead||v.state==='Booting')throw new Error('VM keyboard unavailable');
+    if(!Number.isInteger(key)||key<1||key>65535||!v.worker||v.worker.dead||['Booting','Stopping'].includes(v.state))throw new Error('VM keyboard unavailable');
     const worker=v.worker,generation=v.generation;
     if(await worker.command('key '+key)!=='OK key')throw new Error('VM keyboard queue full');
     if(v.generation===generation&&v.state==='Waiting for input')v.state='Running';
@@ -160,7 +259,7 @@ class OriginalCompute {
   async pointer(id,x,y,buttons){
     const v=this.get(id);
     if(![x,y,buttons].every(Number.isInteger)||x<0||x>65535||y<0||y>65535||buttons<0||buttons>7||
-       !v.worker||v.worker.dead||v.state==='Booting')throw new Error('VM pointer unavailable');
+       !v.worker||v.worker.dead||['Booting','Stopping'].includes(v.state))throw new Error('VM pointer unavailable');
     if(await v.worker.command('pointer '+x+' '+y+' '+buttons)!=='OK pointer')throw new Error('VM pointer rejected');
   }
   close(){for(const v of this.instances.values())this.stop(v);}
