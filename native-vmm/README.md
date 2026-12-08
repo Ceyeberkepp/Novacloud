@@ -70,3 +70,7 @@ BIOS INT 10h supports text mode 03h and VGA-compatible linear mode 13h (320×200
 ### Native mouse input
 
 The virtual machine now accepts normalized absolute pointer positions and a three-button bitmask via the worker's `pointer x y buttons` command. BIOS INT 33h exposes initialization, position/button queries, guest position changes and configurable horizontal/vertical bounds. Browser pointer events are converted to the active framebuffer’s coordinates, including letterboxing; input is authenticated and bounded. The guest must poll the mouse service or render its own cursor. BIOS cursor drawing, relative motion and hardware PS/2 interrupts are not implemented yet.
+
+### Durable native disk mode
+
+An operator can launch `nova-vmm --console-persistent /private/instance/disk.raw` to enable exclusive, host-backed writes to that one private regular file. The worker locks the file, validates the boot image, writes only dirty sectors using its pre-opened descriptor, and calls fsync before reporting each completed run slice. `disk-flush` explicitly flushes outstanding writes. Read-only and memory-only modes are unchanged. A failed writeback stops the worker; this is not a crash-atomic journaling filesystem or a snapshot system. Never point persistent mode at a shared template or host device.
