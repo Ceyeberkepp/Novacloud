@@ -371,6 +371,21 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x8100]==25&&v->ram[0x8102]==0xcc);
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4800;v->regs[NOVA_SI]=0xfff0;v->ram[0xfff0]=26;
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0xfff0]==26);
+    // Byte INC/DEC preserve CF and update signed overflow.
+    const uint8_t byteinc[]={0xfe,0xc0,0xfe,0xc8,0xf4};
+    load(v,byteinc,sizeof(byteinc));v->regs[NOVA_AX]=0xab7f;v->flags=3;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0xab80&&(v->flags&0x801)==0x801);
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0xab7f&&(v->flags&0x801)==0x801);
+    const uint8_t xlat[]={0x26,0xd7,0xf4};
+    load(v,xlat,sizeof(xlat));v->seg[NOVA_ES]=0x1000;v->regs[NOVA_BX]=0xffff;v->regs[NOVA_AX]=0xab02;v->flags=0x843;
+    nova_write8(v,0x1000,1,0x42);
+    assert(nova_run(v,2)==NOVA_HALTED&&v->regs[NOVA_AX]==0xab42&&v->flags==0x843);
+    const uint8_t imul[]={0x6b,0xc3,0xfe,0x69,0xcb,0,0x40,0xf4};
+    load(v,imul,sizeof(imul));v->regs[NOVA_BX]=3;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0xfffa&&!(v->flags&0x801));
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_CX]==0xc000&&(v->flags&0x801)==0x801);
+    const uint8_t badinc[]={0xfe,0xd0};
+    load(v,badinc,sizeof(badinc));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }
