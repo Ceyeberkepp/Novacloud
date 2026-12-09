@@ -737,6 +737,33 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xf5:v->flags^=CF;break;
         case 0x9f:set8(v,4,(uint8_t)((v->flags&0xd5u)|2u));break;
         case 0x9e:v->flags=(uint16_t)((v->flags&~0xd5u)|(get8(v,4)&0xd5u)|2u);break;
+        // DAA/DAS: packed BCD adjustment after byte addition/subtraction.
+        case 0x27:case 0x2f:{
+            uint8_t old=get8(v,0), value=old;
+            bool old_cf=(v->flags&CF)!=0, old_af=(v->flags&AF)!=0;
+            bool low=(old&15u)>9u||old_af;
+            bool high=old>0x99u||old_cf;
+            bool carry=high||(op==0x2f&&low&&old<6u);
+            uint16_t old_of=v->flags&OF;
+            if(low)value=(uint8_t)(op==0x27?value+6:value-6);
+            if(high)value=(uint8_t)(op==0x27?value+0x60:value-0x60);
+            set8(v,0,value);
+            (void)logic_flags(v,value,false);
+            v->flags|=old_of;
+            if(low)v->flags|=AF;
+            if(carry)v->flags|=CF;
+            break;
+        }
+        // AAA/AAS: unpacked BCD adjustment; undefined flags remain unchanged.
+        case 0x37:case 0x3f:{
+            bool adjust=(get8(v,0)&15u)>9u||(v->flags&AF)!=0;
+            uint16_t ax=v->regs[NOVA_AX];
+            if(adjust)ax=(uint16_t)(op==0x37?ax+0x106:ax-0x106);
+            v->regs[NOVA_AX]=(uint16_t)(ax&0xff0fu);
+            v->flags&=(uint16_t)~(AF|CF);
+            if(adjust)v->flags|=AF|CF;
+            break;
+        }
         // XLAT: table lookup in guest memory, with segment override.
         case 0xd7:{
             uint16_t seg=v->seg[override<0?NOVA_DS:(unsigned)override];
