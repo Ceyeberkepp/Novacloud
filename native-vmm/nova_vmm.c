@@ -577,7 +577,8 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xc0:case 0xc1:case 0xd0:case 0xd1:case 0xd2:case 0xd3:{
             uint8_t m=fetch8(v);unsigned group=(m>>3)&7u;
             bool word=(op&1)!=0;
-            if(group==6)goto unsupported;
+            // Undocumented x86 group-2 /6 is an alias for SAL/SHL.
+            if(group==6)group=4;
             operand rm=decode_rm(v,m,override);
             unsigned count=(op==0xc0||op==0xc1)?fetch8(v):(op==0xd2||op==0xd3)?get8(v,1):1u;
             count&=31u;
