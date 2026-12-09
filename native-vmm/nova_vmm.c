@@ -737,6 +737,30 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xf5:v->flags^=CF;break;
         case 0x9f:set8(v,4,(uint8_t)((v->flags&0xd5u)|2u));break;
         case 0x9e:v->flags=(uint16_t)((v->flags&~0xd5u)|(get8(v,4)&0xd5u)|2u);break;
+        // AAM/AAD: unpacked decimal conversion with an explicit radix.
+        case 0xd4:case 0xd5:{
+            uint8_t radix=fetch8(v), al=get8(v,0), ah=get8(v,4);
+            if(op==0xd4&&!radix){
+                uint16_t target=read16(v,0,0),seg=read16(v,0,2);
+                if(!target&&!seg)goto unsupported;
+                push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
+                v->flags&=(uint16_t)~(IF|0x100u);
+                v->seg[NOVA_CS]=seg;v->ip=target;
+                break;
+            }
+            if(op==0xd4){
+                set8(v,4,(uint8_t)(al/radix));
+                al=(uint8_t)(al%radix);
+            }else{
+                al=(uint8_t)((unsigned)ah*radix+al);
+                set8(v,4,0);
+            }
+            set8(v,0,al);
+            uint16_t undefined=v->flags&(CF|AF|OF);
+            (void)logic_flags(v,al,false);
+            v->flags|=undefined;
+            break;
+        }
         // DAA/DAS: packed BCD adjustment after byte addition/subtraction.
         case 0x27:case 0x2f:{
             uint8_t old=get8(v,0), value=old;
