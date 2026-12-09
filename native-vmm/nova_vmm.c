@@ -777,6 +777,15 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 uint8_t m=fetch8(v);
                 operand rm=decode_rm(v,m,override);
                 write_operand(v,rm,false,condition(v,ext&15u)?1u:0u);
+            }else if(ext==0xb2){
+                // LSS loads a real-mode far pointer from memory, never a register.
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                if(rm.reg)goto unsupported;
+                uint16_t offset=read16(v,rm.segment,rm.offset);
+                uint16_t segment=read16(v,rm.segment,(uint16_t)(rm.offset+2));
+                v->regs[(m>>3)&7u]=offset;
+                v->seg[NOVA_SS]=segment;
             }else if(ext==0xb6||ext==0xbe){
                 uint8_t m=fetch8(v);
                 operand rm=decode_rm(v,m,override);
