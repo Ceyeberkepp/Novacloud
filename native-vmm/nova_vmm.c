@@ -459,9 +459,11 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xcf:{
             v->ip=pop(v);v->seg[NOVA_CS]=pop(v);v->flags=(uint16_t)(pop(v)|2u);break;
         }
+        // INT1 (ICEBP): debug trap, with return IP after the instruction.
+        case 0xf1:
         case 0xcc:case 0xce:{
             if(op==0xce&&!(v->flags&OF))break;
-            uint16_t vector=(uint16_t)((op==0xcc?3u:4u)*4u);
+            uint16_t vector=(uint16_t)((op==0xf1?1u:op==0xcc?3u:4u)*4u);
             uint16_t target=read16(v,0,vector),seg=read16(v,0,(uint16_t)(vector+2));
             if(!target&&!seg)goto unsupported;
             push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,v->ip);
