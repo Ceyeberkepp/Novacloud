@@ -837,6 +837,17 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 uint16_t segment=read16(v,rm.segment,(uint16_t)(rm.offset+2));
                 v->regs[(m>>3)&7u]=offset;
                 v->seg[NOVA_SS]=segment;
+            }else if(ext==0x1f){
+                // Multi-byte NOP: consume ModRM/displacement without reading memory.
+                uint8_t m=fetch8(v);
+                if((m&0x38u)!=0)goto unsupported;
+                (void)decode_rm(v,m,override);
+            }else if(ext>=0x40&&ext<=0x4f){
+                // CMOVcc reads its source even when the condition is false.
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                uint16_t value=read_operand(v,rm,true);
+                if(condition(v,ext&15u))v->regs[(m>>3)&7u]=value;
             }else if(ext==0xb6||ext==0xbe){
                 uint8_t m=fetch8(v);
                 operand rm=decode_rm(v,m,override);
