@@ -820,6 +820,27 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                     v->regs[(m>>3)&7u]=(uint16_t)bit;
                     v->flags&=(uint16_t)~ZF;
                 }
+            }else if(ext==0xb0||ext==0xb1||ext==0xc0||ext==0xc1){
+                // CMPXCHG and XADD, byte/word operands.
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                bool word=(ext&1u)!=0;
+                unsigned reg=(m>>3)&7u;
+                uint16_t dst=read_operand(v,rm,word);
+                uint16_t src=word?v->regs[reg]:get8(v,reg);
+                if(ext==0xb0||ext==0xb1){
+                    uint16_t acc=word?v->regs[NOVA_AX]:get8(v,0);
+                    (void)alu(v,acc,dst,word?16:8,true);
+                    if(acc==dst)write_operand(v,rm,word,src);
+                    else if(word)v->regs[NOVA_AX]=dst;
+                    else set8(v,0,(uint8_t)dst);
+                }else{
+                    uint16_t sum=alu(v,dst,src,word?16:8,false);
+                    // Write source first so aliased register operands retain sum.
+                    if(word)v->regs[reg]=dst;
+                    else set8(v,reg,(uint8_t)dst);
+                    write_operand(v,rm,word,sum);
+                }
             }else if(ext==0xaf){
                 uint8_t m=fetch8(v);
                 operand rm=decode_rm(v,m,override);
