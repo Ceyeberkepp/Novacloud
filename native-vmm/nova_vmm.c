@@ -848,6 +848,13 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 uint8_t m=fetch8(v);
                 operand rm=decode_rm(v,m,override);
                 write_operand(v,rm,false,condition(v,ext&15u)?1u:0u);
+            }else if(ext==0x0b){
+                // UD2 raises #UD at the faulting instruction, including prefixes.
+                uint16_t target=read16(v,0,24),seg=read16(v,0,26);
+                if(!target&&!seg)goto unsupported;
+                push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
+                v->flags&=(uint16_t)~(IF|0x100u);
+                v->seg[NOVA_CS]=seg;v->ip=target;
             }else if(ext==0xb2){
                 // LSS loads a real-mode far pointer from memory, never a register.
                 uint8_t m=fetch8(v);
