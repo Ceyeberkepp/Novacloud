@@ -783,6 +783,30 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 uint16_t value=read_operand(v,rm,false);
                 if(ext==0xbe&&(value&0x80u))value|=0xff00u;
                 v->regs[(m>>3)&7u]=value;
+            }else if(ext==0xa4||ext==0xa5||ext==0xac||ext==0xad){
+                // SHLD/SHRD, 16-bit operands. Reject undefined counts above 16.
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                unsigned count=((ext&1u)?get8(v,1):fetch8(v))&31u;
+                if(count>16u)goto unsupported;
+                if(count){
+                    uint32_t dst=read_operand(v,rm,true);
+                    uint32_t src=v->regs[(m>>3)&7u];
+                    bool right=(ext&8u)!=0;
+                    uint16_t result=(uint16_t)(right?
+                        ((dst>>count)|(src<<(16u-count))):
+                        ((dst<<count)|(src>>(16u-count))));
+                    bool carry=right?((dst>>(count-1u))&1u)!=0:
+                        ((dst>>(16u-count))&1u)!=0;
+                    uint16_t old=v->flags;
+                    (void)logic_flags(v,result,true);
+                    v->flags|=(uint16_t)(old&AF);
+                    if(carry)v->flags|=CF;
+                    if(count==1u){
+                        if(((dst^result)&0x8000u)!=0)v->flags|=OF;
+                    }else v->flags|=(uint16_t)(old&OF);
+                    write_operand(v,rm,true,result);
+                }
             }else if(ext==0xbc||ext==0xbd){
                 // BSF/BSR: zero source sets ZF and leaves destination unchanged.
                 uint8_t m=fetch8(v);
