@@ -670,6 +670,24 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             if(take)v->ip=(uint16_t)(v->ip+d);
             break;
         }
+        // BOUND: signed word bounds in guest memory; fault returns to instruction start.
+        case 0x62:{
+            uint8_t m=fetch8(v);
+            operand rm=decode_rm(v,m,override);
+            if(rm.reg)goto unsupported;
+            uint16_t raw=v->regs[(m>>3)&7u];
+            uint16_t lo=read16(v,rm.segment,rm.offset);
+            uint16_t hi=read16(v,rm.segment,(uint16_t)(rm.offset+2));
+            // Bias unsigned words to preserve signed ordering without implementation-defined casts.
+            if((raw^0x8000u)<(lo^0x8000u)||(raw^0x8000u)>(hi^0x8000u)){
+                uint16_t target=read16(v,0,20),seg=read16(v,0,22);
+                if(!target&&!seg)goto unsupported;
+                push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
+                v->flags&=(uint16_t)~(IF|0x100u);
+                v->seg[NOVA_CS]=seg;v->ip=target;
+            }
+            break;
+        }
         case 0x60:{
             uint16_t sp=v->regs[NOVA_SP];
             for(unsigned i=0;i<8;i++)push(v,i==NOVA_SP?sp:v->regs[i]);
