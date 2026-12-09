@@ -783,6 +783,19 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 uint16_t value=read_operand(v,rm,false);
                 if(ext==0xbe&&(value&0x80u))value|=0xff00u;
                 v->regs[(m>>3)&7u]=value;
+            }else if(ext==0xbc||ext==0xbd){
+                // BSF/BSR: zero source sets ZF and leaves destination unchanged.
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                uint16_t value=read_operand(v,rm,true);
+                if(!value)v->flags|=ZF;
+                else{
+                    unsigned bit=ext==0xbc?0u:15u;
+                    if(ext==0xbc){while(!(value&(1u<<bit)))++bit;}
+                    else{while(!(value&(1u<<bit)))--bit;}
+                    v->regs[(m>>3)&7u]=(uint16_t)bit;
+                    v->flags&=(uint16_t)~ZF;
+                }
             }else if(ext==0xaf){
                 uint8_t m=fetch8(v);
                 operand rm=decode_rm(v,m,override);
