@@ -231,6 +231,27 @@ static enum nova_result video_bios(nova_vm *v){
         if(fn==0x0c)v->ram[pos]=get8(v,0);else set8(v,0,v->ram[pos]);
         return NOVA_BUDGET;
     }
+    // BIOS text window scroll up/down, with inclusive clipped-to-screen bounds.
+    if((fn==6||fn==7)&&v->video_mode==3){
+        unsigned top=get8(v,5),left=get8(v,1),bottom=get8(v,6),right=get8(v,2);
+        if(top>bottom||left>right||bottom>=NOVA_TEXT_ROWS||right>=NOVA_TEXT_COLS)
+            return NOVA_UNSUPPORTED;
+        unsigned height=bottom-top+1u,lines=get8(v,0);
+        if(!lines||lines>height)lines=height;
+        uint8_t attr=get8(v,7);
+        size_t width=(right-left+1u)*2u;
+        for(unsigned i=0;i<height;i++){
+            unsigned row=fn==6?top+i:bottom-i;
+            uint8_t *dst=v->ram+NOVA_TEXT_ADDRESS+(row*NOVA_TEXT_COLS+left)*2u;
+            if(i+lines<height){
+                unsigned src=fn==6?row+lines:row-lines;
+                memmove(dst,v->ram+NOVA_TEXT_ADDRESS+(src*NOVA_TEXT_COLS+left)*2u,width);
+            }else{
+                for(size_t j=0;j<width;j+=2){dst[j]=' ';dst[j+1]=attr;}
+            }
+        }
+        return NOVA_BUDGET;
+    }
     if(fn==2 && get8(v,7)==0){
         unsigned row=get8(v,6),col=get8(v,2);
         if(row>=NOVA_TEXT_ROWS||col>=NOVA_TEXT_COLS)return NOVA_UNSUPPORTED;
