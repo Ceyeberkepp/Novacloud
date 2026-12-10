@@ -239,6 +239,31 @@ static enum nova_result video_bios(nova_vm *v){
         v->regs[NOVA_CX]=0x0607;
         v->regs[NOVA_DX]=(uint16_t)((v->cursor_row<<8)|v->cursor_col);return NOVA_BUDGET;
     }
+    // Scroll or clear a rectangular text window without moving the cursor.
+    if((fn==6||fn==7)&&v->video_mode==3){
+        unsigned top=get8(v,5),left=get8(v,1);
+        unsigned bottom=get8(v,6),right=get8(v,2);
+        if(top>bottom||left>right||bottom>=NOVA_TEXT_ROWS||right>=NOVA_TEXT_COLS)
+            return NOVA_UNSUPPORTED;
+        unsigned height=bottom-top+1u, lines=get8(v,0);
+        if(!lines||lines>height)lines=height;
+        size_t width=(right-left+1u)*2u;
+        for(unsigned i=0;i<height;i++){
+            unsigned row=fn==6?top+i:bottom-i;
+            size_t dst=NOVA_TEXT_ADDRESS+((size_t)row*NOVA_TEXT_COLS+left)*2u;
+            if(i<height-lines){
+                unsigned srcrow=fn==6?row+lines:row-lines;
+                size_t src=NOVA_TEXT_ADDRESS+((size_t)srcrow*NOVA_TEXT_COLS+left)*2u;
+                memmove(v->ram+dst,v->ram+src,width);
+            }else{
+                for(size_t j=0;j<width;j+=2u){
+                    v->ram[dst+j]=0x20;
+                    v->ram[dst+j+1u]=get8(v,7);
+                }
+            }
+        }
+        return NOVA_BUDGET;
+    }
     // BIOS character/attribute read and repeated writes on the active text page.
     if((fn==8||fn==9||fn==0x0a)&&v->video_mode==3&&get8(v,7)==0){
         size_t cell=(size_t)v->cursor_row*NOVA_TEXT_COLS+v->cursor_col;
