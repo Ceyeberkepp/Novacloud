@@ -401,6 +401,17 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
           disk_transfer(v,lba,count,v->seg[NOVA_ES],v->regs[NOVA_BX],write);
         set8(v,0,valid?(uint8_t)count:0);disk_status(v,valid?0:4);return NOVA_BUDGET;
     }
+    // Verify CHS sectors on the in-memory disk without touching guest RAM.
+    if(fn==4){
+        unsigned count=get8(v,0),cl=get8(v,1),head=get8(v,6);
+        unsigned cyl=get8(v,5)|((cl&0xc0u)<<2),sector=cl&63u;
+        uint64_t lba=((uint64_t)cyl*16u+head)*63u+sector-1u;
+        size_t sectors=v->disk_len/512u;
+        bool valid=sector>0&&head<16&&count>0&&count<=64u-sector&&
+            lba<sectors&&count<=sectors-lba;
+        set8(v,0,valid?(uint8_t)count:0);
+        disk_status(v,valid?0:4);return NOVA_BUDGET;
+    }
     if(fn==8){
         unsigned maxc=(unsigned)((v->disk_len/512u-1u)/(16u*63u));
         set8(v,5,(uint8_t)maxc);set8(v,1,(uint8_t)(63u|((maxc>>2)&0xc0u)));
