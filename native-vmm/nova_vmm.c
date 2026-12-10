@@ -1026,6 +1026,32 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                     }else v->flags|=(uint16_t)(old&OF);
                     write_operand(v,rm,true,result);
                 }
+            }else if(ext==0xa3||ext==0xab||ext==0xb3||ext==0xbb||ext==0xba){
+                // BT/BTS/BTR/BTC: signed register offsets address a memory bit string.
+                uint8_t m=fetch8(v);
+                operand rm=decode_rm(v,m,override);
+                unsigned kind;
+                unsigned bit;
+                if(ext==0xba){
+                    kind=(m>>3)&7u;
+                    if(kind<4u)goto unsupported;
+                    bit=fetch8(v)&15u;
+                }else{
+                    kind=ext==0xa3?4u:ext==0xab?5u:ext==0xb3?6u:7u;
+                    uint16_t index=v->regs[(m>>3)&7u];
+                    bit=index&15u;
+                    if(!rm.reg){
+                        int32_t signed_index=index<0x8000u?(int32_t)index:(int32_t)index-65536;
+                        int32_t words=(signed_index-(int32_t)bit)/16;
+                        rm.offset=(uint16_t)((int32_t)rm.offset+words*2);
+                    }
+                }
+                uint16_t value=read_operand(v,rm,true);
+                uint16_t mask=(uint16_t)(1u<<bit);
+                v->flags=(uint16_t)((v->flags&~CF)|((value&mask)?CF:0));
+                if(kind==5u)write_operand(v,rm,true,(uint16_t)(value|mask));
+                else if(kind==6u)write_operand(v,rm,true,(uint16_t)(value&~mask));
+                else if(kind==7u)write_operand(v,rm,true,(uint16_t)(value^mask));
             }else if(ext==0xbc||ext==0xbd){
                 // BSF/BSR: zero source sets ZF and leaves destination unchanged.
                 uint8_t m=fetch8(v);
