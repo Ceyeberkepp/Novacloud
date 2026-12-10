@@ -413,7 +413,10 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         disk_status(v,valid?0:4);return NOVA_BUDGET;
     }
     if(fn==8){
-        unsigned maxc=(unsigned)((v->disk_len/512u-1u)/(16u*63u));
+        size_t sectors=v->disk_len/512u;
+        if(!sectors){disk_status(v,4);return NOVA_BUDGET;}
+        size_t last=(sectors-1u)/(16u*63u);
+        unsigned maxc=last>1023u?1023u:(unsigned)last;
         set8(v,5,(uint8_t)maxc);set8(v,1,(uint8_t)(63u|((maxc>>2)&0xc0u)));
         set8(v,6,15);set8(v,2,1);disk_status(v,0);return NOVA_BUDGET;
     }
@@ -437,6 +440,22 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         packet[24]=0;packet[25]=2; // 512-byte logical sectors
         memcpy(v->ram+start,packet,sizeof(packet));
         disk_status(v,0);return NOVA_BUDGET;
+    }
+    // EDD verify: validate the LBA range without DMA or disk mutation.
+    if(fn==0x44){
+        uint16_t seg=v->seg[NOVA_DS],off=v->regs[NOVA_SI];
+        if(off>0xfff0u||nova_read8(v,seg,off)!=16||
+           nova_read8(v,seg,(uint16_t)(off+1))!=0){
+            disk_status(v,1);return NOVA_BUDGET;
+        }
+        unsigned count=read16(v,seg,(uint16_t)(off+2));
+        uint64_t lba=0;
+        for(unsigned i=0;i<8;i++)
+            lba|=(uint64_t)nova_read8(v,seg,(uint16_t)(off+8+i))<<(8u*i);
+        uint64_t sectors=v->disk_len/512u;
+        bool valid=count>0&&count<=127u&&lba<sectors&&count<=sectors-lba;
+        if(!valid)write16(v,seg,(uint16_t)(off+2),0);
+        disk_status(v,valid?0:4);return NOVA_BUDGET;
     }
     if(fn==0x42||fn==0x43){
         bool write=fn==0x43;
