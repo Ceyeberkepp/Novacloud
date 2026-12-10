@@ -283,6 +283,32 @@ static enum nova_result video_bios(nova_vm *v){
         }
         return NOVA_BUDGET;
     }
+    // BIOS write string: ES:BP source, optional per-character attributes.
+    if(fn==0x13&&v->video_mode==3&&get8(v,7)==0){
+        unsigned mode=get8(v,0),row=get8(v,6),col=get8(v,2);
+        if(mode>3||row>=NOVA_TEXT_ROWS||col>=NOVA_TEXT_COLS)return NOVA_UNSUPPORTED;
+        unsigned stride=(mode&2u)?2u:1u;
+        size_t count=v->regs[NOVA_CX],off=v->regs[NOVA_BP];
+        size_t cell=(size_t)row*NOVA_TEXT_COLS+col;
+        size_t total=NOVA_TEXT_ROWS*NOVA_TEXT_COLS;
+        if(count>total-cell||count*stride>65536u-off)return NOVA_UNSUPPORTED;
+        // Stage guest bytes first, including when source overlaps video RAM.
+        uint8_t staged[NOVA_TEXT_BYTES];
+        for(size_t i=0;i<count*stride;i++)
+            staged[i]=nova_read8(v,v->seg[NOVA_ES],(uint16_t)(off+i));
+        for(size_t i=0;i<count;i++){
+            size_t pos=NOVA_TEXT_ADDRESS+(cell+i)*2u;
+            v->ram[pos]=staged[i*stride];
+            v->ram[pos+1u]=stride==2?staged[i*stride+1u]:get8(v,3);
+        }
+        if((mode&1u)&&count){
+            cell+=count;
+            if(cell==total)cell=total-1u;
+            v->cursor_row=(uint8_t)(cell/NOVA_TEXT_COLS);
+            v->cursor_col=(uint8_t)(cell%NOVA_TEXT_COLS);
+        }
+        return NOVA_BUDGET;
+    }
     if(fn==0x0f){
         v->regs[NOVA_AX]=(uint16_t)(((v->video_mode==0x13?40u:NOVA_TEXT_COLS)<<8)|v->video_mode);set8(v,7,0);return NOVA_BUDGET;
     }
