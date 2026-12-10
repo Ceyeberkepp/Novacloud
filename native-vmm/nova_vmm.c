@@ -231,27 +231,6 @@ static enum nova_result video_bios(nova_vm *v){
         if(fn==0x0c)v->ram[pos]=get8(v,0);else set8(v,0,v->ram[pos]);
         return NOVA_BUDGET;
     }
-    // BIOS text window scroll up/down, with inclusive clipped-to-screen bounds.
-    if((fn==6||fn==7)&&v->video_mode==3){
-        unsigned top=get8(v,5),left=get8(v,1),bottom=get8(v,6),right=get8(v,2);
-        if(top>bottom||left>right||bottom>=NOVA_TEXT_ROWS||right>=NOVA_TEXT_COLS)
-            return NOVA_UNSUPPORTED;
-        unsigned height=bottom-top+1u,lines=get8(v,0);
-        if(!lines||lines>height)lines=height;
-        uint8_t attr=get8(v,7);
-        size_t width=(right-left+1u)*2u;
-        for(unsigned i=0;i<height;i++){
-            unsigned row=fn==6?top+i:bottom-i;
-            uint8_t *dst=v->ram+NOVA_TEXT_ADDRESS+(row*NOVA_TEXT_COLS+left)*2u;
-            if(i+lines<height){
-                unsigned src=fn==6?row+lines:row-lines;
-                memmove(dst,v->ram+NOVA_TEXT_ADDRESS+(src*NOVA_TEXT_COLS+left)*2u,width);
-            }else{
-                for(size_t j=0;j<width;j+=2){dst[j]=' ';dst[j+1]=attr;}
-            }
-        }
-        return NOVA_BUDGET;
-    }
     if(fn==2 && get8(v,7)==0){
         unsigned row=get8(v,6),col=get8(v,2);
         if(row>=NOVA_TEXT_ROWS||col>=NOVA_TEXT_COLS)return NOVA_UNSUPPORTED;
@@ -403,6 +382,17 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x33)return mouse_bios(v);
     if(irq==0x11){v->regs[NOVA_AX]=0x20;return NOVA_BUDGET;}
     if(irq==0x12){v->regs[NOVA_AX]=640;return NOVA_BUDGET;}
+    // Synthetic BIOS clock: deterministic virtual time, not host wall time.
+    // One tick per 65536 executed instructions, with BIOS day rollover.
+    if(irq==0x1a&&get8(v,4)==0){
+        uint64_t ticks=v->instructions/65536u;
+        uint32_t day_ticks=(uint32_t)(ticks%0x1800b0u);
+        v->regs[NOVA_CX]=(uint16_t)(day_ticks>>16);
+        v->regs[NOVA_DX]=(uint16_t)day_ticks;
+        set8(v,0,0); // No elapsed-day latch is advertised by this clock.
+        v->flags&=(uint16_t)~CF;
+        return NOVA_BUDGET;
+    }
     if(irq==0x15){
         // No extended memory: the original machine has a 20-bit address bus.
         if(get8(v,4)==0x88){v->regs[NOVA_AX]=0;v->flags&=(uint16_t)~CF;}
