@@ -1108,6 +1108,20 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         }
         case 0xcb:v->ip=pop(v);v->seg[NOVA_CS]=pop(v);break;
         case 0xc3: v->ip=pop(v);break;
+        // Read-only virtual VGA status and DAC write-index registers.
+        // No guest port access is forwarded to the host.
+        case 0xe4: case 0xec:{
+            uint16_t port=op==0xe4?fetch8(v):v->regs[NOVA_DX];
+            uint8_t value;
+            if(port==0x3c8)value=v->dac_index;
+            else if(port==0x3da){
+                // Deterministic synthetic retrace driven by executed instructions.
+                // A complete cycle is 256 instructions; the last 32 are retrace.
+                unsigned phase=(unsigned)(v->instructions&255u);
+                value=(uint8_t)(phase>=224u?9u:0u);
+            }else {v->ip=start;return NOVA_IO_FAULT;}
+            set8(v,0,value);break;
+        }
         case 0xe6: case 0xee: {uint16_t port=op==0xe6?fetch8(v):v->regs[NOVA_DX];enum nova_result r=output(v,port,get8(v,0));if(r!=NOVA_BUDGET){v->ip=start;return r;}break;}
         default: unsupported: v->fault_opcode=op;v->ip=start;return NOVA_UNSUPPORTED;
         }
