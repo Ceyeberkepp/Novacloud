@@ -359,6 +359,7 @@ static enum nova_result keyboard_bios(nova_vm *v){
 // Minimal synthetic BIOS services. Disk reads never expose host files or devices.
 // Geometry is fixed to 16 heads and 63 sectors; the final cylinder can be partial.
 static void disk_status(nova_vm *v,uint8_t status) {
+    v->ram[0x474]=status; // BIOS hard-disk last operation status.
     set8(v,4,status);
     if(status)v->flags|=CF;else v->flags&=(uint16_t)~CF;
 }
@@ -402,6 +403,13 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq!=0x13)return NOVA_UNSUPPORTED;
     uint8_t fn=get8(v,4);
     if(!v->disk || get8(v,2)!=0x80){set8(v,0,0);disk_status(v,1);return NOVA_BUDGET;}
+    if(fn==1){
+        // Return previous hard disk operation status without clearing it.
+        uint8_t status=v->ram[0x474];
+        set8(v,4,status);
+        if(status)v->flags|=CF;else v->flags&=(uint16_t)~CF;
+        return NOVA_BUDGET;
+    }
     if(fn==0){set8(v,0,0);disk_status(v,0);return NOVA_BUDGET;}
     if(fn==2||fn==3){
         bool write=fn==3;
