@@ -1086,26 +1086,6 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                     else set8(v,reg,(uint8_t)dst);
                     write_operand(v,rm,word,sum);
                 }
-            }else if(ext==0xa3||ext==0xab||ext==0xb3||ext==0xbb||ext==0xba){
-                // BT/BTS/BTR/BTC: register indices address a signed memory bit string.
-                uint8_t m=fetch8(v);
-                unsigned group=(m>>3)&7u;
-                if(ext==0xba&&group<4u)goto unsupported;
-                operand rm=decode_rm(v,m,override);
-                unsigned action=ext==0xba?group-4u:ext==0xa3?0u:ext==0xab?1u:ext==0xb3?2u:3u;
-                uint16_t index=ext==0xba?fetch8(v):v->regs[group];
-                if(!rm.reg&&ext!=0xba){
-                    int32_t signed_index=index>=32768u?(int32_t)index-65536:(int32_t)index;
-                    int32_t words=signed_index/16;
-                    if(signed_index<0&&signed_index%16)words--;
-                    rm.offset=(uint16_t)(rm.offset+words*2);
-                }
-                uint16_t mask=(uint16_t)(1u<<(index&15u));
-                uint16_t value=read_operand(v,rm,true);
-                v->flags=(uint16_t)((v->flags&~CF)|((value&mask)?CF:0));
-                if(action==1)write_operand(v,rm,true,(uint16_t)(value|mask));
-                else if(action==2)write_operand(v,rm,true,(uint16_t)(value&~mask));
-                else if(action==3)write_operand(v,rm,true,(uint16_t)(value^mask));
             }else if(ext==0xaf){
                 uint8_t m=fetch8(v);
                 operand rm=decode_rm(v,m,override);
