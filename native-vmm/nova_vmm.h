@@ -33,6 +33,8 @@ typedef struct {
     bool halted;
     uint8_t cursor_row, cursor_col;
     uint8_t video_mode, dac_index, dac_component;
+    uint8_t dac_read_index, dac_read_component;
+    bool dac_read_mode;
     uint8_t palette[NOVA_PALETTE_BYTES];
     uint16_t mouse_x,mouse_y,mouse_min_x,mouse_max_x,mouse_min_y,mouse_max_y;
     uint8_t mouse_buttons;

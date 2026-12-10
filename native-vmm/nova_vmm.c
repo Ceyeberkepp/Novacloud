@@ -31,7 +31,7 @@ static void palette_reset(nova_vm *v){
         uint8_t gray=(uint8_t)((idx-232)*255/23);
         v->palette[idx*3]=gray;v->palette[idx*3+1]=gray;v->palette[idx*3+2]=gray;
     }
-    v->dac_index=0;v->dac_component=0;
+    v->dac_index=0;v->dac_component=0;v->dac_read_index=0;v->dac_read_component=0;v->dac_read_mode=false;
 }
 bool nova_console_graphics_snapshot(const nova_vm *v,nova_graphics_screen *screen){
     if(v->video_mode!=0x13||!screen)return false;
@@ -176,7 +176,8 @@ static uint16_t logic_flags(nova_vm *v,uint16_t x,bool word){
 }
 static enum nova_result output(nova_vm *v,uint16_t port,uint8_t b) {
     // Virtual VGA DAC and debug port only. Guest never accesses a host device.
-    if(port==0x3c8){v->dac_index=b;v->dac_component=0;return NOVA_BUDGET;}
+    if(port==0x3c7){v->dac_read_index=b;v->dac_read_component=0;v->dac_read_mode=true;return NOVA_BUDGET;}
+    if(port==0x3c8){v->dac_index=b;v->dac_component=0;v->dac_read_mode=false;return NOVA_BUDGET;}
     if(port==0x3c9){
         uint8_t six=b&63u;
         v->palette[(unsigned)v->dac_index*3u+v->dac_component]=(uint8_t)((six<<2)|(six>>4));
@@ -1114,6 +1115,11 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             uint16_t port=op==0xe4?fetch8(v):v->regs[NOVA_DX];
             uint8_t value;
             if(port==0x3c8)value=v->dac_index;
+            else if(port==0x3c7)value=v->dac_read_mode?3u:0u;
+            else if(port==0x3c9){
+                value=(uint8_t)(v->palette[(unsigned)v->dac_read_index*3u+v->dac_read_component]>>2);
+                if(++v->dac_read_component==3){v->dac_read_component=0;v->dac_read_index++;}
+            }
             else if(port==0x3da){
                 // Deterministic synthetic retrace driven by executed instructions.
                 // A complete cycle is 256 instructions; the last 32 are retrace.
