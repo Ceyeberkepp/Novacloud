@@ -239,6 +239,25 @@ static enum nova_result video_bios(nova_vm *v){
         v->regs[NOVA_CX]=0x0607;
         v->regs[NOVA_DX]=(uint16_t)((v->cursor_row<<8)|v->cursor_col);return NOVA_BUDGET;
     }
+    // BIOS character/attribute read and repeated writes on the active text page.
+    if((fn==8||fn==9||fn==0x0a)&&v->video_mode==3&&get8(v,7)==0){
+        size_t cell=(size_t)v->cursor_row*NOVA_TEXT_COLS+v->cursor_col;
+        const size_t total=NOVA_TEXT_ROWS*NOVA_TEXT_COLS;
+        if(cell>=total)return NOVA_UNSUPPORTED;
+        if(fn==8){
+            v->regs[NOVA_AX]=(uint16_t)(v->ram[NOVA_TEXT_ADDRESS+cell*2u]|
+                ((uint16_t)v->ram[NOVA_TEXT_ADDRESS+cell*2u+1u]<<8));
+        }else{
+            size_t count=v->regs[NOVA_CX];
+            if(count>total-cell)count=total-cell;
+            for(size_t i=0;i<count;i++){
+                size_t pos=NOVA_TEXT_ADDRESS+(cell+i)*2u;
+                v->ram[pos]=get8(v,0);
+                if(fn==9)v->ram[pos+1u]=get8(v,3);
+            }
+        }
+        return NOVA_BUDGET;
+    }
     if(fn==0x0f){
         v->regs[NOVA_AX]=(uint16_t)(((v->video_mode==0x13?40u:NOVA_TEXT_COLS)<<8)|v->video_mode);set8(v,7,0);return NOVA_BUDGET;
     }
