@@ -383,14 +383,26 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x33)return mouse_bios(v);
     if(irq==0x11){v->regs[NOVA_AX]=0x20;return NOVA_BUDGET;}
     if(irq==0x12){v->regs[NOVA_AX]=640;return NOVA_BUDGET;}
-    // Synthetic BIOS clock: deterministic virtual time, not host wall time.
-    // One tick per 65536 executed instructions, with BIOS day rollover.
-    if(irq==0x1a&&get8(v,4)==0){
-        uint64_t ticks=v->instructions/65536u;
-        uint32_t day_ticks=(uint32_t)(ticks%0x1800b0u);
-        v->regs[NOVA_CX]=(uint16_t)(day_ticks>>16);
-        v->regs[NOVA_DX]=(uint16_t)day_ticks;
-        set8(v,0,0); // No elapsed-day latch is advertised by this clock.
+    // Deterministic BIOS clock, independent of host wall time.
+    if(irq==0x1a){
+        uint8_t fn=get8(v,4);
+        uint64_t elapsed=v->instructions/65536u-v->clock_base_instruction_tick;
+        uint64_t total=elapsed+v->clock_base_day_tick;
+        uint32_t day_ticks=(uint32_t)(total%0x1800b0u);
+        if(fn==0){
+            uint64_t day=total/0x1800b0u;
+            uint64_t missed=day-v->clock_last_read_day;
+            v->regs[NOVA_CX]=(uint16_t)(day_ticks>>16);
+            v->regs[NOVA_DX]=(uint16_t)day_ticks;
+            set8(v,0,(uint8_t)(missed>255u?255u:missed));
+            v->clock_last_read_day=day;
+        }else if(fn==1){
+            uint32_t requested=((uint32_t)v->regs[NOVA_CX]<<16)|v->regs[NOVA_DX];
+            if(requested>=0x1800b0u){v->flags|=CF;return NOVA_BUDGET;}
+            v->clock_base_instruction_tick=v->instructions/65536u;
+            v->clock_base_day_tick=requested;
+            v->clock_last_read_day=0;
+        }else {v->flags|=CF;return NOVA_BUDGET;}
         v->flags&=(uint16_t)~CF;
         return NOVA_BUDGET;
     }
