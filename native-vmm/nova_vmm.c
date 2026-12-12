@@ -377,6 +377,14 @@ static bool disk_transfer(nova_vm *v,uint64_t lba,unsigned count,uint16_t seg,ui
     }else memcpy(v->ram+start,v->disk+(size_t)lba*512u,bytes);
     return true;
 }
+// Keep the BIOS data area synchronized with the synthetic clock.
+// The midnight byte remains set until the BIOS time service consumes it.
+static void clock_publish(nova_vm *v){
+    uint64_t total=v->instructions/65536u-v->clock_base_instruction_tick+v->clock_base_day_tick;
+    uint32_t ticks=(uint32_t)(total%0x1800b0u);
+    for(unsigned i=0;i<4;i++)v->ram[0x46cu+i]=(uint8_t)(ticks>>(8u*i));
+    v->ram[0x470]=(uint8_t)(total/0x1800b0u!=v->clock_last_read_day);
+}
 static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x10)return video_bios(v);
     if(irq==0x16)return keyboard_bios(v);
@@ -403,6 +411,7 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
             v->clock_base_day_tick=requested;
             v->clock_last_read_day=0;
         }else {v->flags|=CF;return NOVA_BUDGET;}
+        clock_publish(v);
         v->flags&=(uint16_t)~CF;
         return NOVA_BUDGET;
     }
@@ -521,6 +530,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
     for(uint64_t n=0;n<budget;n++){
         uint16_t start=v->ip;
         uint8_t op=fetch8(v);v->instructions++;
+        if((v->instructions%65536u)==0)clock_publish(v);
         int override=-1;
         // Bounded prefix decoding. Each repeated string element consumes budget.
         uint8_t repeat=0;
