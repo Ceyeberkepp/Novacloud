@@ -529,7 +529,9 @@ static bool condition(const nova_vm *v,unsigned code){
     return b!=((code&1u)!=0);
 }
 enum nova_result nova_run(nova_vm *v,uint64_t budget) {
-    if(v->halted)return NOVA_HALTED;
+    if(v->halted && (!budget || v->irq_shadow || !v->timer_pending ||
+       v->timer_in_service || (v->pic_mask&1u) || !(v->flags&IF) ||
+       !(read16(v,0,32)||read16(v,0,34))))return NOVA_HALTED;
     for(uint64_t n=0;n<budget;n++){
         // Deliver a coalesced virtual IRQ0 only at an instruction boundary.
         // The fixed legacy vector is 8; no host interrupt or I/O is involved.
@@ -541,6 +543,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 v->flags&=(uint16_t)~(IF|0x100u);
                 v->seg[NOVA_CS]=seg;v->ip=target;
                 v->timer_pending=false;v->timer_in_service=true;
+                v->halted=false;
             }
         }
         uint16_t start=v->ip;
