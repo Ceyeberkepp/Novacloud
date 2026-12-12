@@ -796,7 +796,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             uint8_t m=fetch8(v);unsigned s=(m>>3)&7u;
             if(s>3||(op==0x8e&&s==NOVA_CS))goto unsupported;
             operand rm=decode_rm(v,m,override);
-            if(op==0x8c)write_operand(v,rm,true,v->seg[s]);else v->seg[s]=read_operand(v,rm,true);
+            if(op==0x8c)write_operand(v,rm,true,v->seg[s]);else {v->seg[s]=read_operand(v,rm,true);if(s==NOVA_SS)v->irq_shadow=1;}
             break;
         }
         case 0x8d:{
