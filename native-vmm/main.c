@@ -89,6 +89,12 @@ static int console_loop(nova_vm *vm,int persistent_fd){
             uint8_t sector[NOVA_DISK_SECTOR_SIZE];
             if(!nova_disk_read_sector(vm,(size_t)value,sector))puts("ERROR disk-range");
             else {printf("SECTOR %" PRIu64 " ",value);hex_bytes(sector,sizeof(sector));putchar('\n');}
+        }else if(!strcmp(line,"clock-external")){
+            vm->external_clock=true;
+            puts("OK clock-external");
+        }else if(!strncmp(line,"clock-tick ",11)&&number(line+11,10,UINT32_MAX,&value)){
+            if(!vm->external_clock)puts("ERROR clock-mode");
+            else {nova_timer_advance(vm,(uint32_t)value);printf("CLOCK %" PRIu64 "\n",vm->clock_ticks);}
         }else if(!strncmp(line,"run ",4)&&number(line+4,10,10000000,&value)&&value){
             enum nova_result result=nova_run(vm,value);
             if(persistent_fd>=0&&!flush_disk(vm,persistent_fd)){puts("ERROR disk-flush");fflush(stdout);return 2;}
