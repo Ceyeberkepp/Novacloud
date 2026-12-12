@@ -555,7 +555,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         }
         uint16_t start=v->ip;
         uint8_t op=fetch8(v);v->instructions++;
-        if((v->instructions%65536u)==0)nova_timer_advance(v,1);
+        if(!v->external_clock && (v->instructions%65536u)==0)nova_timer_advance(v,1);
         int override=-1;
         // Bounded prefix decoding. Each repeated string element consumes budget.
         uint8_t repeat=0;

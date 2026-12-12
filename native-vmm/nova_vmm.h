@@ -31,6 +31,7 @@ typedef struct {
     uint64_t instructions;
     uint8_t pic_mask, irq_shadow;
     bool timer_pending, timer_in_service;
+    bool external_clock;
     uint64_t clock_ticks, clock_base_instruction_tick, clock_last_read_day;
     uint32_t clock_base_day_tick;
     uint8_t fault_opcode;
@@ -76,7 +77,8 @@ bool nova_load_writable_disk_image(nova_vm *vm, uint8_t *image, size_t len);
 bool nova_disk_sector_dirty(const nova_vm *vm, size_t lba);
 bool nova_disk_read_sector(const nova_vm *vm, size_t lba, uint8_t out[NOVA_DISK_SECTOR_SIZE]);
 // Advance synthetic BIOS ticks, including while halted. Serialize with nova_run.
-// Do not also supply wall-clock ticks for time already counted by CPU execution.
+// Set external_clock=true before execution to disable instruction-derived ticks.
+// In external mode the caller supplies all elapsed ticks, including while halted.
 void nova_timer_advance(nova_vm *vm, uint32_t ticks);
 enum nova_result nova_run(nova_vm *vm, uint64_t budget);
 uint8_t nova_read8(const nova_vm *vm, uint16_t segment, uint16_t offset);
