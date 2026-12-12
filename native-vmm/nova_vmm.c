@@ -383,10 +383,17 @@ static bool disk_transfer(nova_vm *v,uint64_t lba,unsigned count,uint16_t seg,ui
 // Keep the BIOS data area synchronized with the synthetic clock.
 // The midnight byte remains set until the BIOS time service consumes it.
 static void clock_publish(nova_vm *v){
-    uint64_t total=v->instructions/65536u-v->clock_base_instruction_tick+v->clock_base_day_tick;
+    uint64_t total=v->clock_ticks-v->clock_base_instruction_tick+v->clock_base_day_tick;
     uint32_t ticks=(uint32_t)(total%0x1800b0u);
     for(unsigned i=0;i<4;i++)v->ram[0x46cu+i]=(uint8_t)(ticks>>(8u*i));
     v->ram[0x470]=(uint8_t)(total/0x1800b0u!=v->clock_last_read_day);
+}
+// Advance synthetic device time independently of CPU execution.
+void nova_timer_advance(nova_vm *v,uint32_t ticks){
+    if(!ticks)return;
+    v->clock_ticks+=ticks;
+    clock_publish(v);
+    v->timer_pending=true;
 }
 static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x10)return video_bios(v);
@@ -397,7 +404,7 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     // Deterministic BIOS clock, independent of host wall time.
     if(irq==0x1a){
         uint8_t fn=get8(v,4);
-        uint64_t elapsed=v->instructions/65536u-v->clock_base_instruction_tick;
+        uint64_t elapsed=v->clock_ticks-v->clock_base_instruction_tick;
         uint64_t total=elapsed+v->clock_base_day_tick;
         uint32_t day_ticks=(uint32_t)(total%0x1800b0u);
         if(fn==0){
@@ -410,7 +417,7 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         }else if(fn==1){
             uint32_t requested=((uint32_t)v->regs[NOVA_CX]<<16)|v->regs[NOVA_DX];
             if(requested>=0x1800b0u){v->flags|=CF;return NOVA_BUDGET;}
-            v->clock_base_instruction_tick=v->instructions/65536u;
+            v->clock_base_instruction_tick=v->clock_ticks;
             v->clock_base_day_tick=requested;
             v->clock_last_read_day=0;
         }else {v->flags|=CF;return NOVA_BUDGET;}
@@ -548,7 +555,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         }
         uint16_t start=v->ip;
         uint8_t op=fetch8(v);v->instructions++;
-        if((v->instructions%65536u)==0){clock_publish(v);v->timer_pending=true;}
+        if((v->instructions%65536u)==0)nova_timer_advance(v,1);
         int override=-1;
         // Bounded prefix decoding. Each repeated string element consumes budget.
         uint8_t repeat=0;
