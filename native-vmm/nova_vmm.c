@@ -70,6 +70,7 @@ bool nova_console_pointer(nova_vm *v,unsigned x,unsigned y,unsigned buttons){
 }
 void nova_reset(nova_vm *v) {
     memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;v->video_mode=3;text_clear(v);palette_reset(v);mouse_reset(v);
+    v->pic_mask=0xffu; // IRQ delivery is explicitly enabled by guest software.
     // BIOS data area mirrors the fixed, guest-visible machine configuration.
     v->ram[0x410]=0x20; // 80-column color display, no floppy or coprocessor
     v->ram[0x413]=0x80;v->ram[0x414]=0x02; // 640 KiB conventional RAM
@@ -176,6 +177,8 @@ static uint16_t logic_flags(nova_vm *v,uint16_t x,bool word){
 }
 static enum nova_result output(nova_vm *v,uint16_t port,uint8_t b) {
     // Virtual VGA DAC and debug port only. Guest never accesses a host device.
+    if(port==0x21){v->pic_mask=b;return NOVA_BUDGET;}
+    if(port==0x20&&b==0x20){v->timer_in_service=false;return NOVA_BUDGET;}
     if(port==0x3c7){v->dac_read_index=b;v->dac_read_component=0;v->dac_read_mode=true;return NOVA_BUDGET;}
     if(port==0x3c8){v->dac_index=b;v->dac_component=0;v->dac_read_mode=false;return NOVA_BUDGET;}
     if(port==0x3c9){
@@ -528,9 +531,21 @@ static bool condition(const nova_vm *v,unsigned code){
 enum nova_result nova_run(nova_vm *v,uint64_t budget) {
     if(v->halted)return NOVA_HALTED;
     for(uint64_t n=0;n<budget;n++){
+        // Deliver a coalesced virtual IRQ0 only at an instruction boundary.
+        // The fixed legacy vector is 8; no host interrupt or I/O is involved.
+        if(v->irq_shadow)v->irq_shadow--;
+        else if(v->timer_pending&&!v->timer_in_service&&!(v->pic_mask&1u)&&(v->flags&IF)){
+            uint16_t target=read16(v,0,32),seg=read16(v,0,34);
+            if(target||seg){
+                push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,v->ip);
+                v->flags&=(uint16_t)~(IF|0x100u);
+                v->seg[NOVA_CS]=seg;v->ip=target;
+                v->timer_pending=false;v->timer_in_service=true;
+            }
+        }
         uint16_t start=v->ip;
         uint8_t op=fetch8(v);v->instructions++;
-        if((v->instructions%65536u)==0)clock_publish(v);
+        if((v->instructions%65536u)==0){clock_publish(v);v->timer_pending=true;}
         int override=-1;
         // Bounded prefix decoding. Each repeated string element consumes budget.
         uint8_t repeat=0;
@@ -592,7 +607,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         if(op>=0x70&&op<=0x7f){int8_t d=(int8_t)fetch8(v);if(condition(v,op&15u))v->ip=(uint16_t)(v->ip+d);continue;}
         switch(op){
         case 0xfa:v->flags&=(uint16_t)~IF;break;
-        case 0xfb:v->flags|=IF;break;
+        case 0xfb:v->flags|=IF;v->irq_shadow=1;break;
         case 0xf8:v->flags&=(uint16_t)~CF;break;
         case 0xf9:v->flags|=CF;break;
         case 0x9c:push(v,v->flags);break;
@@ -1006,7 +1021,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 uint16_t offset=read16(v,rm.segment,rm.offset);
                 uint16_t segment=read16(v,rm.segment,(uint16_t)(rm.offset+2));
                 v->regs[(m>>3)&7u]=offset;
-                v->seg[NOVA_SS]=segment;
+                v->seg[NOVA_SS]=segment;v->irq_shadow=1;
             }else if(ext==0x1f){
                 // Multi-byte NOP: consume ModRM/displacement without reading memory.
                 uint8_t m=fetch8(v);
@@ -1139,7 +1154,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0x07:v->seg[NOVA_ES]=pop(v);break;
         case 0x0e:push(v,v->seg[NOVA_CS]);break;
         case 0x16:push(v,v->seg[NOVA_SS]);break;
-        case 0x17:v->seg[NOVA_SS]=pop(v);break;
+        case 0x17:v->seg[NOVA_SS]=pop(v);v->irq_shadow=1;break;
         case 0x1e:push(v,v->seg[NOVA_DS]);break;
         case 0x1f:v->seg[NOVA_DS]=pop(v);break;
         case 0x68:push(v,fetch16(v));break;
@@ -1161,7 +1176,8 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
         case 0xe4: case 0xec:{
             uint16_t port=op==0xe4?fetch8(v):v->regs[NOVA_DX];
             uint8_t value;
-            if(port==0x3c8)value=v->dac_index;
+            if(port==0x21)value=v->pic_mask;
+            else if(port==0x3c8)value=v->dac_index;
             else if(port==0x3c7)value=v->dac_read_mode?3u:0u;
             else if(port==0x3c9){
                 value=(uint8_t)(v->palette[(unsigned)v->dac_read_index*3u+v->dac_read_component]>>2);

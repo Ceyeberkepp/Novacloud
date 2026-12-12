@@ -29,6 +29,8 @@ typedef struct {
     uint8_t output[NOVA_OUTPUT_SIZE];
     size_t output_len;
     uint64_t instructions;
+    uint8_t pic_mask, irq_shadow;
+    bool timer_pending, timer_in_service;
     uint64_t clock_base_instruction_tick, clock_last_read_day;
     uint32_t clock_base_day_tick;
     uint8_t fault_opcode;
