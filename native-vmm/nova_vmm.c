@@ -178,7 +178,12 @@ static uint16_t logic_flags(nova_vm *v,uint16_t x,bool word){
 static enum nova_result output(nova_vm *v,uint16_t port,uint8_t b) {
     // Virtual VGA DAC and debug port only. Guest never accesses a host device.
     if(port==0x21){v->pic_mask=b;return NOVA_BUDGET;}
-    if(port==0x20&&b==0x20){v->timer_in_service=false;return NOVA_BUDGET;}
+    if(port==0x20){
+        // Single supported IRQ: OCW3 selects IRR/ISR; OCW2 acknowledges IRQ0.
+        if(b==0x0a || b==0x0b){v->pic_read_isr=(b==0x0b);return NOVA_BUDGET;}
+        if(b==0x20 || b==0x60){v->timer_in_service=false;return NOVA_BUDGET;}
+        return NOVA_IO_FAULT;
+    }
     if(port==0x3c7){v->dac_read_index=b;v->dac_read_component=0;v->dac_read_mode=true;return NOVA_BUDGET;}
     if(port==0x3c8){v->dac_index=b;v->dac_component=0;v->dac_read_mode=false;return NOVA_BUDGET;}
     if(port==0x3c9){
@@ -1187,6 +1192,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
             uint16_t port=op==0xe4?fetch8(v):v->regs[NOVA_DX];
             uint8_t value;
             if(port==0x21)value=v->pic_mask;
+            else if(port==0x20)value=(uint8_t)(v->pic_read_isr?v->timer_in_service:v->timer_pending);
             else if(port==0x3c8)value=v->dac_index;
             else if(port==0x3c7)value=v->dac_read_mode?3u:0u;
             else if(port==0x3c9){

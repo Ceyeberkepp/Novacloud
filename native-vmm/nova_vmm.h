@@ -30,7 +30,7 @@ typedef struct {
     size_t output_len;
     uint64_t instructions;
     uint8_t pic_mask, irq_shadow;
-    bool timer_pending, timer_in_service;
+    bool timer_pending, timer_in_service, pic_read_isr;
     bool external_clock;
     uint64_t clock_ticks, clock_base_instruction_tick, clock_last_read_day;
     uint32_t clock_base_day_tick;
