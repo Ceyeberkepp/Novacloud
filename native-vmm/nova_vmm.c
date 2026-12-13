@@ -1037,6 +1037,13 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 operand rm=decode_rm(v,m,override);
                 // PE, MP, EM and TS are clear in this restricted interpreter.
                 write_operand(v,rm,true,0);
+            }else if(ext==0x02||ext==0x03){
+                // LAR/LSL are invalid in real mode; deliver #UD if installed.
+                uint16_t target=read16(v,0,24),seg=read16(v,0,26);
+                if(!target&&!seg)goto unsupported;
+                push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
+                v->flags&=(uint16_t)~(IF|0x100u);
+                v->seg[NOVA_CS]=seg;v->ip=target;
             }else if(ext==0xb2){
                 // LSS loads a real-mode far pointer from memory, never a register.
                 uint8_t m=fetch8(v);
