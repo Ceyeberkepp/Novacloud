@@ -1028,6 +1028,15 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
                 v->flags&=(uint16_t)~(IF|0x100u);
                 v->seg[NOVA_CS]=seg;v->ip=target;
+            }else if(ext==0x01){
+                // SMSW exposes the modeled real-mode machine status.
+                // LMSW may not enable protected mode until that mode is implemented.
+                uint8_t m=fetch8(v);
+                unsigned group=(m>>3)&7u;
+                if(group!=4u)goto unsupported;
+                operand rm=decode_rm(v,m,override);
+                // PE, MP, EM and TS are clear in this restricted interpreter.
+                write_operand(v,rm,true,0);
             }else if(ext==0xb2){
                 // LSS loads a real-mode far pointer from memory, never a register.
                 uint8_t m=fetch8(v);
