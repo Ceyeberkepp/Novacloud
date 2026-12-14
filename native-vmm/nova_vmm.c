@@ -433,6 +433,15 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x15){
         // No extended memory: the original machine has a 20-bit address bus.
         if(get8(v,4)==0x88){v->regs[NOVA_AX]=0;v->flags&=(uint16_t)~CF;}
+        else if(v->regs[NOVA_AX]==0xe801){
+            // E801 reports memory above 1 MiB, in KiB and 64 KiB blocks.
+            // This interpreter exposes neither range.
+            v->regs[NOVA_AX]=0;
+            v->regs[NOVA_BX]=0;
+            v->regs[NOVA_CX]=0;
+            v->regs[NOVA_DX]=0;
+            v->flags&=(uint16_t)~CF;
+        }
         else {set8(v,4,0x86);v->flags|=CF;}
         return NOVA_BUDGET;
     }
