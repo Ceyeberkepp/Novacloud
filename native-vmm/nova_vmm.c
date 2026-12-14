@@ -6,11 +6,26 @@ enum { CF=1, PF=4, AF=16, ZF=64, SF=128, IF=512, DF=1024, OF=2048 };
 static size_t physical(uint16_t s, uint16_t o) { return (((size_t)s << 4) + o) & (NOVA_RAM_SIZE-1u); }
 uint8_t nova_read8(const nova_vm *v,uint16_t s,uint16_t o) { return v->ram[physical(s,o)]; }
 void nova_write8(nova_vm *v,uint16_t s,uint16_t o,uint8_t b) { v->ram[physical(s,o)]=b; }
+// Keep the BIOS data area consistent with the single-page virtual display.
+static void video_bda(nova_vm *v){
+    unsigned cols=v->video_mode==0x13?40u:NOVA_TEXT_COLS;
+    unsigned page_bytes=v->video_mode==0x13?0xfa00u:0x1000u;
+    v->ram[0x449]=v->video_mode;
+    v->ram[0x44a]=(uint8_t)cols;v->ram[0x44b]=(uint8_t)(cols>>8);
+    v->ram[0x44c]=(uint8_t)page_bytes;v->ram[0x44d]=(uint8_t)(page_bytes>>8);
+    v->ram[0x44e]=0;v->ram[0x44f]=0;
+    v->ram[0x450]=v->cursor_col;v->ram[0x451]=v->cursor_row;
+    v->ram[0x460]=7;v->ram[0x461]=6;
+    v->ram[0x462]=0;
+    v->ram[0x463]=0xd4;v->ram[0x464]=3;
+    v->ram[0x484]=NOVA_TEXT_ROWS-1;
+    v->ram[0x485]=v->video_mode==0x13?8:16;v->ram[0x486]=0;
+}
 static void text_clear(nova_vm *v) {
     for(size_t i=0;i<NOVA_TEXT_BYTES;i+=2){
         v->ram[NOVA_TEXT_ADDRESS+i]=' ';v->ram[NOVA_TEXT_ADDRESS+i+1]=7;
     }
-    v->cursor_row=0;v->cursor_col=0;
+    v->cursor_row=0;v->cursor_col=0;video_bda(v);
 }
 static void boot_line(nova_text_screen *screen,unsigned row,const char *line,uint8_t attr){
     size_t len=strlen(line);
@@ -219,6 +234,7 @@ static void text_teletype(nova_vm *v,uint8_t glyph){
         break;
     }}
     if(v->cursor_row>=NOVA_TEXT_ROWS)text_scroll(v);
+    video_bda(v);
 }
 static enum nova_result video_bios(nova_vm *v){
     uint8_t fn=get8(v,4);
@@ -226,10 +242,12 @@ static enum nova_result video_bios(nova_vm *v){
         uint8_t mode=get8(v,0)&0x7fu;
         if(mode!=3&&mode!=0x13)return NOVA_UNSUPPORTED;
         v->video_mode=mode;palette_reset(v);
+        v->cursor_row=0;v->cursor_col=0;
         if(!(get8(v,0)&0x80u)){
             if(mode==3)text_clear(v);
             else memset(v->ram+NOVA_GRAPHICS_ADDRESS,0,NOVA_GRAPHICS_BYTES);
         }
+        video_bda(v);
         return NOVA_BUDGET;
     }
     if((fn==0x0c||fn==0x0d)&&v->video_mode==0x13&&get8(v,7)==0){
@@ -242,7 +260,7 @@ static enum nova_result video_bios(nova_vm *v){
     if(fn==2 && get8(v,7)==0){
         unsigned row=get8(v,6),col=get8(v,2);
         if(row>=NOVA_TEXT_ROWS||col>=NOVA_TEXT_COLS)return NOVA_UNSUPPORTED;
-        v->cursor_row=(uint8_t)row;v->cursor_col=(uint8_t)col;return NOVA_BUDGET;
+        v->cursor_row=(uint8_t)row;v->cursor_col=(uint8_t)col;video_bda(v);return NOVA_BUDGET;
     }
     if(fn==3 && get8(v,7)==0){
         v->regs[NOVA_CX]=0x0607;
@@ -315,6 +333,7 @@ static enum nova_result video_bios(nova_vm *v){
             if(cell==total)cell=total-1u;
             v->cursor_row=(uint8_t)(cell/NOVA_TEXT_COLS);
             v->cursor_col=(uint8_t)(cell%NOVA_TEXT_COLS);
+            video_bda(v);
         }
         return NOVA_BUDGET;
     }
