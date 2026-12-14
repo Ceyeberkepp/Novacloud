@@ -1077,6 +1077,9 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
                 push(v,v->flags);push(v,v->seg[NOVA_CS]);push(v,start);
                 v->flags&=(uint16_t)~(IF|0x100u);
                 v->seg[NOVA_CS]=seg;v->ip=target;
+            }else if(ext==0x06){
+                // CLTS clears CR0.TS; the modeled machine status already has TS clear.
+                // Real mode permits this operation and no host CPU state is touched.
             }else if(ext==0xb2){
                 // LSS loads a real-mode far pointer from memory, never a register.
                 uint8_t m=fetch8(v);
