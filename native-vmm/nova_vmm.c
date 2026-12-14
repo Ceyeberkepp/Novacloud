@@ -418,7 +418,8 @@ static void clock_publish(nova_vm *v){
     uint64_t total=v->clock_ticks-v->clock_base_instruction_tick+v->clock_base_day_tick;
     uint32_t ticks=(uint32_t)(total%0x1800b0u);
     for(unsigned i=0;i<4;i++)v->ram[0x46cu+i]=(uint8_t)(ticks>>(8u*i));
-    v->ram[0x470]=(uint8_t)(total/0x1800b0u!=v->clock_last_read_day);
+    uint64_t missed=total/0x1800b0u-v->clock_last_read_day;
+    v->ram[0x470]=(uint8_t)(missed>255u?255u:missed);
 }
 // Advance synthetic device time independently of CPU execution.
 void nova_timer_advance(nova_vm *v,uint32_t ticks){
