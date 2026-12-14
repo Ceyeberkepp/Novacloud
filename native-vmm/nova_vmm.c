@@ -357,6 +357,14 @@ static enum nova_result keyboard_bios(nova_vm *v){
         v->regs[NOVA_AX]=v->keys[v->key_head];
         v->key_head=(v->key_head+1)%NOVA_KEY_CAPACITY;v->key_count--;return NOVA_BUDGET;
     }
+    // INT 16h AH=05h: enqueue a guest-supplied scan/ASCII pair.
+    // Return AL=1 on a full queue; do not alter the existing entries.
+    if(fn==5){
+        if(v->key_count>=NOVA_KEY_CAPACITY){set8(v,0,1);return NOVA_BUDGET;}
+        size_t tail=(v->key_head+v->key_count)%NOVA_KEY_CAPACITY;
+        v->keys[tail]=v->regs[NOVA_CX];v->key_count++;
+        set8(v,0,0);return NOVA_BUDGET;
+    }
     if(fn==1||fn==0x11){
         if(!v->key_count)v->flags|=ZF;
         else {v->flags&=(uint16_t)~ZF;v->regs[NOVA_AX]=v->keys[v->key_head];}
