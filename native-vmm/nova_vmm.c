@@ -518,6 +518,19 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         disk_status(v,0);return NOVA_BUDGET;
     }
     // EDD verify: validate the LBA range without DMA or disk mutation.
+    if(fn==0x47){
+        // EDD seek is a range check for a memory-backed disk; no host I/O.
+        uint16_t seg=v->seg[NOVA_DS],off=v->regs[NOVA_SI];
+        if(off>0xfff0u||nova_read8(v,seg,off)!=16||
+           nova_read8(v,seg,(uint16_t)(off+1))!=0){
+            disk_status(v,1);return NOVA_BUDGET;
+        }
+        uint64_t lba=0;
+        for(unsigned i=0;i<8;i++)
+            lba|=(uint64_t)nova_read8(v,seg,(uint16_t)(off+8+i))<<(8u*i);
+        disk_status(v,lba<v->disk_len/512u?0:4);
+        return NOVA_BUDGET;
+    }
     if(fn==0x44){
         uint16_t seg=v->seg[NOVA_DS],off=v->regs[NOVA_SI];
         if(off>0xfff0u||nova_read8(v,seg,off)!=16||
