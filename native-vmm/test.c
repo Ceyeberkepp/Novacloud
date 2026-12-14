@@ -386,6 +386,14 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_CX]==0xc000&&(v->flags&0x801)==0x801);
     const uint8_t badinc[]={0xfe,0xd0};
     load(v,badinc,sizeof(badinc));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
+    // A20 status reflects the fixed 20-bit address bus.
+    const uint8_t a20[]={0xcd,0x15,0xf4};
+    load(v,a20,sizeof(a20));v->regs[NOVA_AX]=0x2402;v->flags|=1;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0&&!(v->flags&1));
+    load(v,a20,sizeof(a20));v->regs[NOVA_AX]=0x2400;v->flags|=1;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0&&!(v->flags&1));
+    load(v,a20,sizeof(a20));v->regs[NOVA_AX]=0x2401;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1));
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }
