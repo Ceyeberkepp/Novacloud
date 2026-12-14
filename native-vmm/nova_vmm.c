@@ -461,6 +461,12 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     if(irq==0x15){
         // No extended memory: the original machine has a 20-bit address bus.
         if(get8(v,4)==0x88){v->regs[NOVA_AX]=0;v->flags&=(uint16_t)~CF;}
+        else if(v->regs[NOVA_AX]==0x2402 || v->regs[NOVA_AX]==0x2400){
+            // Fixed 20-bit address bus: query or disable A20 succeeds.
+            // Enabling A20 remains unsupported until wider addressing exists.
+            v->regs[NOVA_AX]=0;
+            v->flags&=(uint16_t)~CF;
+        }
         else if(v->regs[NOVA_AX]==0xe801){
             // E801 reports memory above 1 MiB, in KiB and 64 KiB blocks.
             // This interpreter exposes neither range.
