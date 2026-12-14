@@ -485,6 +485,15 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         set8(v,5,(uint8_t)maxc);set8(v,1,(uint8_t)(63u|((maxc>>2)&0xc0u)));
         set8(v,6,15);set8(v,2,1);disk_status(v,0);return NOVA_BUDGET;
     }
+    // Legacy fixed-disk type and exact capacity in 512-byte sectors.
+    if(fn==0x15){
+        uint32_t sectors=(uint32_t)(v->disk_len/512u);
+        v->regs[NOVA_CX]=(uint16_t)(sectors>>16);
+        v->regs[NOVA_DX]=(uint16_t)sectors;
+        disk_status(v,0);
+        set8(v,4,3); // Fixed disk present; CX:DX contains capacity.
+        return NOVA_BUDGET;
+    }
     if(fn==0x41 && v->regs[NOVA_BX]==0x55aa){
         v->regs[NOVA_BX]=0xaa55;v->regs[NOVA_CX]=5;disk_status(v,0);set8(v,4,0x30);return NOVA_BUDGET;
     }
