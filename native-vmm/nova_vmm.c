@@ -487,7 +487,9 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
     }
     // Legacy fixed-disk type and exact capacity in 512-byte sectors.
     if(fn==0x15){
-        uint32_t sectors=(uint32_t)(v->disk_len/512u);
+        uint64_t capacity=v->disk_len/512u;
+        if(capacity>UINT32_MAX){disk_status(v,1);return NOVA_BUDGET;}
+        uint32_t sectors=(uint32_t)capacity;
         v->regs[NOVA_CX]=(uint16_t)(sectors>>16);
         v->regs[NOVA_DX]=(uint16_t)sectors;
         disk_status(v,0);
@@ -508,7 +510,7 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         uint32_t cylinders=(uint32_t)((v->disk_len/512u+1007u)/1008u);
         uint64_t sectors=v->disk_len/512u;
         // Geometry is synthetic and may contain a partial last cylinder.
-        packet[4]=(uint8_t)cylinders;packet[5]=(uint8_t)(cylinders>>8);
+        for(unsigned i=0;i<4;i++)packet[4+i]=(uint8_t)(cylinders>>(8u*i));
         packet[8]=16;packet[12]=63;
         for(unsigned i=0;i<8;i++)packet[16+i]=(uint8_t)(sectors>>(8u*i));
         packet[24]=0;packet[25]=2; // 512-byte logical sectors
