@@ -72,6 +72,8 @@ static void limits(const run_config *cfg){
     for(size_t i=0;i<sizeof(cap)/sizeof(cap[0]);i++){
         struct rlimit old;if(getrlimit(cap[i].kind,&old)<0)die("getrlimit");
         rlim_t v=old.rlim_max<cap[i].val?old.rlim_max:cap[i].val;
+        // Never relax a tighter limit inherited from the launcher.
+        if(old.rlim_cur<v)v=old.rlim_cur;
         struct rlimit lim={v,v};if(setrlimit(cap[i].kind,&lim)<0)die("setrlimit");
     }
 }
