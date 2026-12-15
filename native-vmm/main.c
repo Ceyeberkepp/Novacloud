@@ -40,7 +40,11 @@ static bool flush_disk(nova_vm *vm,int fd){
             sent+=(size_t)n;
         }
     }
-    if(dirty&&fsync(fd)!=0)return false;
+    if(dirty){
+        int rc;
+        do { rc=fsync(fd); } while(rc<0&&errno==EINTR);
+        if(rc!=0)return false;
+    }
     if(dirty)memset(vm->disk_dirty,0,sizeof(vm->disk_dirty));
     return true;
 }
@@ -163,8 +167,8 @@ int main(int argc,char **argv){
     size_t got=fread(image,1,len,input);int extra=fgetc(input);
     bool failed=ferror(input)!=0;if(!persistent)fclose(input);
     if(failed||got!=len||extra!=EOF){fputs("Image changed or read failed\n",stderr);if(persistent)fclose(input);free(image);return 2;}
-    nova_vm *vm=calloc(1,sizeof(*vm));if(!vm){perror("VM allocation");free(image);return 2;}
-    if(!(writable?nova_load_writable_disk_image(vm,image,len):nova_load_disk_image(vm,image,len))){fputs("Invalid boot signature\n",stderr);free(image);free(vm);return 2;}
+    nova_vm *vm=calloc(1,sizeof(*vm));if(!vm){perror("VM allocation");if(persistent)fclose(input);free(image);return 2;}
+    if(!(writable?nova_load_writable_disk_image(vm,image,len):nova_load_disk_image(vm,image,len))){fputs("Invalid boot signature\n",stderr);if(persistent)fclose(input);free(image);free(vm);return 2;}
     if(console){int status=console_loop(vm,disk_fd);if(persistent&&fclose(input)!=0)status=2;free(vm);free(image);return status;}
     enum nova_result result=nova_run(vm,budget);
     for(size_t i=0;i<vm->output_len;i++){
