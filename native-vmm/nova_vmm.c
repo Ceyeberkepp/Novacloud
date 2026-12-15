@@ -384,6 +384,8 @@ static enum nova_result keyboard_bios(nova_vm *v){
         v->keys[tail]=v->regs[NOVA_CX];v->key_count++;
         set8(v,0,0);return NOVA_BUDGET;
     }
+    // INT 16h AH=02h: read guest BIOS keyboard modifier flags.
+    if(fn==2){set8(v,0,v->ram[0x417]);return NOVA_BUDGET;}
     if(fn==1||fn==0x11){
         if(!v->key_count)v->flags|=ZF;
         else {v->flags&=(uint16_t)~ZF;v->regs[NOVA_AX]=v->keys[v->key_head];}
