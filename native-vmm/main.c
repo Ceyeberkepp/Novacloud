@@ -140,7 +140,17 @@ int main(int argc,char **argv){
             fputs("Cannot open exclusive private disk\n",stderr);if(disk_fd>=0)close(disk_fd);return 2;
         }
         input=fdopen(disk_fd,"r+b");if(!input){close(disk_fd);perror("private disk");return 2;}
-    }else input=fopen(argv[console?2:1],"rb");
+    }else {
+        int fd=open(argv[console?2:1],O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+        struct stat st;
+        if(fd<0||fstat(fd,&st)<0||!S_ISREG(st.st_mode)||flock(fd,LOCK_SH|LOCK_NB)<0){
+            fputs("Cannot open shared regular disk image\n",stderr);
+            if(fd>=0)close(fd);
+            return 2;
+        }
+        input=fdopen(fd,"rb");
+        if(!input){close(fd);perror("disk image");return 2;}
+    }
     if(!input){perror("boot sector");return 2;}
     if(fseek(input,0,SEEK_END)!=0){perror("image seek");fclose(input);return 2;}
     long size=ftell(input);
