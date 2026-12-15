@@ -24,6 +24,9 @@ static bool number(const char *arg,unsigned base,uint64_t max,uint64_t *out){
 // Only the explicitly opened private disk is writable. Never accept a path from a guest.
 static bool flush_disk(nova_vm *vm,int fd){
     if(fd<0)return false;
+    struct stat st;
+    // Refuse to extend a disk that was truncated or resized outside the VM.
+    if(fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_size!=(off_t)vm->disk_len)return false;
     bool dirty=false;
     size_t sectors=vm->disk_len/NOVA_DISK_SECTOR_SIZE;
     for(size_t i=0;i<sectors;i++){
