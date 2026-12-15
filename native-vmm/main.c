@@ -26,7 +26,7 @@ static bool flush_disk(nova_vm *vm,int fd){
     if(fd<0)return false;
     struct stat st;
     // Refuse to extend a disk that was truncated or resized outside the VM.
-    if(fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_size!=(off_t)vm->disk_len)return false;
+    if(fstat(fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_size!=(off_t)vm->disk_len)return false;
     bool dirty=false;
     size_t sectors=vm->disk_len/NOVA_DISK_SECTOR_SIZE;
     for(size_t i=0;i<sectors;i++){
@@ -136,7 +136,7 @@ int main(int argc,char **argv){
     if(persistent){
         disk_fd=open(argv[2],O_RDWR|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
         struct stat st;
-        if(disk_fd<0||fstat(disk_fd,&st)<0||!S_ISREG(st.st_mode)||flock(disk_fd,LOCK_EX|LOCK_NB)<0){
+        if(disk_fd<0||fstat(disk_fd,&st)<0||!S_ISREG(st.st_mode)||st.st_nlink!=1||flock(disk_fd,LOCK_EX|LOCK_NB)<0){
             fputs("Cannot open exclusive private disk\n",stderr);if(disk_fd>=0)close(disk_fd);return 2;
         }
         input=fdopen(disk_fd,"r+b");if(!input){close(disk_fd);perror("private disk");return 2;}
