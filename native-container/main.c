@@ -111,8 +111,14 @@ static void supervise(pid_t child,unsigned wall_seconds,int lifetime_fd){
         kill(child,SIGKILL);die("supervision");
     }
     alarm(wall_seconds);
-    int status;while(waitpid(child,&status,0)<0){if(errno==EINTR)continue;die("waitpid");}
+    int status;struct rusage usage={0};
+    while(wait4(child,&status,0,&usage)<0){if(errno==EINTR)continue;die("wait4");}
     alarm(0);child_pid=0;close(lifetime_fd);
+    // Linux reports ru_maxrss in KiB; CPU usage is measured, not estimated.
+    fprintf(stderr,"nova-usage user_us=%llu system_us=%llu peak_rss_kib=%ld timed_out=%d\n",
+        (unsigned long long)usage.ru_utime.tv_sec*1000000ull+(unsigned long long)usage.ru_utime.tv_usec,
+        (unsigned long long)usage.ru_stime.tv_sec*1000000ull+(unsigned long long)usage.ru_stime.tv_usec,
+        usage.ru_maxrss,(int)timed_out);
     if(timed_out)exit(124);
     if(WIFEXITED(status))exit(WEXITSTATUS(status));
     if(WIFSIGNALED(status))exit(128+WTERMSIG(status));
