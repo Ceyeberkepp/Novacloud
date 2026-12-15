@@ -386,6 +386,13 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_CX]==0xc000&&(v->flags&0x801)==0x801);
     const uint8_t badinc[]={0xfe,0xd0};
     load(v,badinc,sizeof(badinc));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
+    // Explicit display page selection must not reset the cursor or screen.
+    const uint8_t page_select[]={0xcd,0x10,0xf4};
+    load(v,page_select,sizeof(page_select));v->regs[NOVA_AX]=0x0500;
+    v->cursor_row=4;v->cursor_col=7;v->ram[NOVA_TEXT_ADDRESS]=0x41;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->cursor_row==4&&v->cursor_col==7&&v->ram[NOVA_TEXT_ADDRESS]==0x41);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0501;
+    assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS&&v->cursor_row==4&&v->cursor_col==7&&v->ram[NOVA_TEXT_ADDRESS]==0x41);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }
