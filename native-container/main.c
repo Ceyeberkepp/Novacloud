@@ -32,6 +32,20 @@ static void map_file(const char *path,const char *data){
     if(n<0||(size_t)n!=len){if(n>=0)errno=EIO;die(path);}
     if(close(fd)<0)die("close mapping");
 }
+// Keep internal lifetime pipes out of descriptors 0..2 even when the
+// launcher closes a standard stream. Missing streams use /dev/null.
+static void reserve_standard_streams(void){
+    for(int fd=0;fd<3;fd++){
+        if(fcntl(fd,F_GETFD)>=0)continue;
+        if(errno!=EBADF)die("inspect standard descriptor");
+        int replacement=open("/dev/null",fd==0?O_RDONLY:O_WRONLY);
+        if(replacement<0)die("open missing standard stream");
+        if(replacement!=fd){
+            if(dup2(replacement,fd)<0)die("restore standard stream");
+            if(close(replacement)<0)die("close replacement stream");
+        }
+    }
+}
 static void root_check(const char *root,uid_t uid){
     struct stat st;
     if(!strcmp(root,"/")){errno=EINVAL;die("dedicated rootfs required");}
@@ -200,6 +214,7 @@ int main(int argc,char **argv){
     if(argc-arg<2||argv[arg+1][0]!='/'){usage(argv[0]);return 2;}
     uid_t uid=getuid();gid_t gid=getgid();
     if(!uid||!gid||uid!=geteuid()||gid!=getegid()){fputs("Run as an unprivileged user, not root or setuid/setgid.\n",stderr);return 125;}
+    reserve_standard_streams();
     char *root=realpath(argv[arg],NULL);if(!root)die("resolve rootfs");
     root_check(root,uid);
     if(unshare(CLONE_NEWUSER)<0)die("user namespace");
