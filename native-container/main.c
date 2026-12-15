@@ -148,6 +148,15 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
         snprintf(options,sizeof(options),"size=%um,nr_inodes=4096,mode=1777",cfg->tmp_mib);
         if(mount("tmpfs","/tmp","tmpfs",MS_NODEV|MS_NOSUID|MS_NOEXEC,options)<0)die("private tmpfs");
     }
+    // Reject inherited sockets and directory handles on standard streams:
+    // otherwise guest read/write/openat could bypass network/rootfs isolation.
+    for(int fd=0;fd<3;fd++){
+        struct stat st;
+        if(fstat(fd,&st)<0){if(errno==EBADF)continue;die("inspect standard stream");}
+        if(S_ISSOCK(st.st_mode)||S_ISDIR(st.st_mode)){
+            errno=EPERM;die("unsafe inherited standard stream");
+        }
+    }
     if(syscall(SYS_close_range,3u,~0u,0u)<0)die("close inherited descriptors");
     limits(cfg);drop_privileges();seccomp_policy();
     char *const env[]={"PATH=/bin:/usr/bin","HOME=/","LANG=C",NULL};
