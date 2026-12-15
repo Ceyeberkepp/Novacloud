@@ -135,6 +135,8 @@ class OriginalCompute {
     // Administrator-managed image directory; not a tenant-writable upload location.
     const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
     try {
+      const opened=fs.fstatSync(fd);
+      if(!opened.isFile()||opened.dev!==stat.dev||opened.ino!==stat.ino||opened.size!==stat.size)throw new Error('Boot image changed during validation');
       const sig=Buffer.alloc(2);
       if(fs.readSync(fd,sig,0,2,510)!==2||sig[0]!==0x55||sig[1]!==0xaa)throw new Error('Missing boot signature');
     }finally{fs.closeSync(fd);}
