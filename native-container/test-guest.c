@@ -11,7 +11,7 @@
 int main(int argc,char **argv){
     if(getpid()!=1||getuid()!=0||getgid()!=0)return 11;
     struct utsname identity;
-    if(uname(&identity)<0||strcmp(identity.nodename,"novacloud-guest")||strcmp(identity.domainname,"novacloud"))return 37;
+    if(uname(&identity)<0||strcmp(identity.nodename,(argc>1&&!strcmp(argv[1],"named"))?"nova-worker-01":"novacloud-guest")||strcmp(identity.domainname,"novacloud"))return 37;
     if(sethostname("changed",7)>=0||errno!=EPERM)return 38;
     int fd=open("/.nova-rootfs",O_RDONLY);if(fd<0)return 12;close(fd);
     if(open("/proc/self/status",O_RDONLY)>=0)return 13;
