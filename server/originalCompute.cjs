@@ -19,10 +19,10 @@ function writePrivate(file,bytes){
 }
 class NativeWorker {
   constructor(bin, image, persistent=false) {
-    this.pending = null; this.buffer = ''; this.dead = false; this.queue = 0;
+    this.pending = null; this.buffer = ''; this.dead = false; this.queue = 0; this.closed = false;
     this.chain = Promise.resolve();
     this.child = spawn(bin, [persistent?'--console-persistent':'--console', image], {stdio:['pipe','pipe','ignore'],env:{PATH:'/usr/bin:/bin',LANG:'C'}});
-    this.exited=new Promise(resolve=>this.child.once('close',resolve));
+    this.exited=new Promise(resolve=>this.child.once('close',code=>{this.closed=true;resolve(code);}));
     this.child.stdout.setEncoding('ascii');
     this.child.stdout.on('data', chunk => {
       this.buffer += chunk;
@@ -167,7 +167,9 @@ class OriginalCompute {
     this.instances.set(vm.id,vm);return this.view(vm);
   }
   stop(v){
-    v.generation++;clearInterval(v.timer);v.timer=null;v.worker?.close();v.worker=null;v.state='Stopped';v.frame=null;v.busy=false;
+    v.generation++;clearInterval(v.timer);v.timer=null;const worker=v.worker;worker?.close();v.worker=null;
+    if(worker&&!worker.closed){v.retiring=worker;worker.exited.then(()=>{if(v.retiring===worker)v.retiring=null;});}
+    v.state='Stopped';v.frame=null;v.busy=false;
   }
   async gracefulStop(v){
     const worker=v.worker;
@@ -186,11 +188,13 @@ class OriginalCompute {
       this.stop(v);
       // Do not permit a new worker or offline snapshot until the old process has closed.
       if(worker)await worker.exited;
+      if(v.retiring)await v.retiring.exited;
     }
   }
   async start(v){
     if(v.worker&&!v.worker.dead)return;
     this.stop(v);
+    if(v.retiring)await v.retiring.exited;
     let file,bin;
     if(v.disk){bin=this.config().bin;privateEntry(v.disk,false);file=v.disk;}
     else ({file,bin}=this.image(v.image));
@@ -268,7 +272,7 @@ class OriginalCompute {
     const v=this.get(id);
     if(!v.disk)throw new Error('Snapshots require persistent native storage');
     if(action==='list')return this.snapshotList(v);
-    if(v.actionBusy||v.worker||v.state!=='Stopped')throw new Error('Stop the VM before changing disk snapshots');
+    if(v.actionBusy||v.worker||v.retiring||v.state!=='Stopped')throw new Error('Stop the VM before changing disk snapshots');
     v.actionBusy=true;
     try{
       const root=this.snapshotRoot(v,action==='create');
