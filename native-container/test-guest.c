@@ -3,12 +3,16 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/socket.h>
+#include <sys/utsname.h>
 #include <sys/resource.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 int main(int argc,char **argv){
     if(getpid()!=1||getuid()!=0||getgid()!=0)return 11;
+    struct utsname identity;
+    if(uname(&identity)<0||strcmp(identity.nodename,"novacloud-guest")||strcmp(identity.domainname,"novacloud"))return 37;
+    if(sethostname("changed",7)>=0||errno!=EPERM)return 38;
     int fd=open("/.nova-rootfs",O_RDONLY);if(fd<0)return 12;close(fd);
     if(open("/proc/self/status",O_RDONLY)>=0)return 13;
     if(open("/host-write",O_CREAT|O_WRONLY,0600)>=0||errno!=EROFS)return 14;
