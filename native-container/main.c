@@ -127,7 +127,15 @@ static void supervise(pid_t child,unsigned wall_seconds,int lifetime_fd){
     if(sigaction(SIGALRM,&sa,NULL)<0||sigaction(SIGTERM,&sa,NULL)<0||sigaction(SIGINT,&sa,NULL)<0){
         kill(child,SIGKILL);die("supervision");
     }
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals,SIGALRM);
+    sigaddset(&signals,SIGTERM);
+    sigaddset(&signals,SIGINT);
     alarm(wall_seconds);
+    if(sigprocmask(SIG_UNBLOCK,&signals,NULL)<0){
+        kill(child,SIGKILL);die("unblock supervisor signals");
+    }
     int status;struct rusage usage={0};
     while(wait4(child,&status,0,&usage)<0){if(errno==EINTR)continue;die("wait4");}
     alarm(0);child_pid=0;close(lifetime_fd);
@@ -175,6 +183,10 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
         }
     }
     if(syscall(SYS_close_range,3u,~0u,0u)<0)die("close inherited descriptors");
+    // Guest programs start with a clean signal mask, independent of the launcher.
+    sigset_t empty;
+    sigemptyset(&empty);
+    if(sigprocmask(SIG_SETMASK,&empty,NULL)<0)die("reset guest signal mask");
     limits(cfg);drop_privileges();seccomp_policy();
     char *const env[]={"PATH=/bin:/usr/bin","HOME=/","LANG=C",NULL};
     execve(argv[0],argv,env);die("guest exec");
@@ -238,7 +250,11 @@ int main(int argc,char **argv){
     sigaddset(&signals,SIGALRM);
     sigaddset(&signals,SIGTERM);
     sigaddset(&signals,SIGINT);
-    if(sigprocmask(SIG_UNBLOCK,&signals,NULL)<0)die("unblock supervisor signals");
+    // Explicitly retain child exit status even if the launcher ignored SIGCHLD.
+    struct sigaction child_action={.sa_handler=SIG_DFL};
+    sigemptyset(&child_action.sa_mask);
+    if(sigaction(SIGCHLD,&child_action,NULL)<0)die("reset SIGCHLD");
+    if(sigprocmask(SIG_BLOCK,&signals,NULL)<0)die("block supervisor signals during setup");
     reserve_standard_streams();
     char *root=realpath(argv[arg],NULL);if(!root)die("resolve rootfs");
     root_check(root,uid);
