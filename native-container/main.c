@@ -100,7 +100,16 @@ static void seccomp_policy(void){
         ALLOW(lseek),ALLOW(openat),ALLOW(mmap),ALLOW(mprotect),ALLOW(munmap),
         ALLOW(brk),ALLOW(arch_prctl),ALLOW(set_tid_address),ALLOW(set_robust_list),
         ALLOW(rseq),ALLOW(rt_sigaction),ALLOW(rt_sigprocmask),ALLOW(rt_sigreturn),
-        ALLOW(prlimit64),ALLOW(getrandom),ALLOW(futex),ALLOW(getpid),ALLOW(getppid),
+        // Restrict prlimit64 to the calling process; do not allow a guest to
+        // inspect or alter another process even if namespace policy changes.
+        BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K,SYS_prlimit64,0,6),
+        BPF_STMT(BPF_LD|BPF_W|BPF_ABS,offsetof(struct seccomp_data,args[0])),
+        BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K,0,0,3),
+        BPF_STMT(BPF_LD|BPF_W|BPF_ABS,offsetof(struct seccomp_data,args[0])+4),
+        BPF_JUMP(BPF_JMP|BPF_JEQ|BPF_K,0,0,1),
+        BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ERRNO|(EPERM&SECCOMP_RET_DATA)),
+        ALLOW(getrandom),ALLOW(futex),ALLOW(getpid),ALLOW(getppid),
         ALLOW(getuid),ALLOW(geteuid),ALLOW(getgid),ALLOW(getegid),ALLOW(uname),
         ALLOW(clock_gettime),ALLOW(clock_nanosleep),ALLOW(nanosleep),ALLOW(getcwd),
         ALLOW(readlink),ALLOW(readlinkat),ALLOW(access),ALLOW(faccessat2),
