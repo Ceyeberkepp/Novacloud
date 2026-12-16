@@ -13,6 +13,12 @@ if ./nova-container --wall-seconds 0 "$root" /guest; then echo "FAIL: invalid ti
 grep -Eq '^nova-usage user_us=[0-9]+ system_us=[0-9]+ peak_rss_kib=[0-9]+ timed_out=0$' "$root/usage.log"
 ./nova-container --memory-mib 64 --cpu-seconds 2 --wall-seconds 5 --file-mib 2 --fds 16 "$root" /guest custom
 test ! -e "$root/host-write"
+./nova-container --hostname nova-worker-01 "$root" /guest named
+for invalid in "" "-bad" "bad-" "bad.name" "BAD"; do
+    status=0
+    ./nova-container --hostname "$invalid" "$root" /guest || status=$?
+    test "$status" -eq 2
+done
 
 mkdir "$root/tmp"
 ./nova-container --memory-mib 64 --cpu-seconds 2 --wall-seconds 5 --tmp-mib 1 "$root" /guest scratch
