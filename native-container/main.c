@@ -98,7 +98,7 @@ static void seccomp_policy(void){
         ALLOW(brk),ALLOW(arch_prctl),ALLOW(set_tid_address),ALLOW(set_robust_list),
         ALLOW(rseq),ALLOW(rt_sigaction),ALLOW(rt_sigprocmask),ALLOW(rt_sigreturn),
         ALLOW(prlimit64),ALLOW(getrandom),ALLOW(futex),ALLOW(getpid),ALLOW(getppid),
-        ALLOW(getuid),ALLOW(geteuid),ALLOW(getgid),ALLOW(getegid),
+        ALLOW(getuid),ALLOW(geteuid),ALLOW(getgid),ALLOW(getegid),ALLOW(uname),
         ALLOW(clock_gettime),ALLOW(clock_nanosleep),ALLOW(nanosleep),ALLOW(getcwd),
         ALLOW(readlink),ALLOW(readlinkat),ALLOW(access),ALLOW(faccessat2),
         // Ordinary file operations for private bounded /tmp; root remains read-only.
@@ -223,7 +223,8 @@ int main(int argc,char **argv){
     char map[80];snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)uid);map_file("/proc/self/uid_map",map);
     map_file("/proc/self/setgroups","deny");snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)gid);map_file("/proc/self/gid_map",map);
     if(unshare(CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWUTS|CLONE_NEWIPC)<0)die("guest namespaces");
-    if(sethostname("novacloud-guest",15)<0)die("guest hostname");
+    if(sethostname("novacloud-guest",sizeof("novacloud-guest")-1)<0)die("guest hostname");
+    if(setdomainname("novacloud",sizeof("novacloud")-1)<0)die("guest domain name");
     int lifetime[2];
     if(pipe2(lifetime,O_CLOEXEC|O_NONBLOCK)<0)die("supervisor pipe");
     pid_t child=fork();if(child<0)die("fork guest");
