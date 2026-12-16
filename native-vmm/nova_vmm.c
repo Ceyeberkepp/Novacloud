@@ -472,6 +472,17 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
             v->regs[NOVA_DX]=0;
             v->flags&=(uint16_t)~CF;
         }
+        else if(v->regs[NOVA_AX]==0x2402){
+            // A20 is permanently masked by the 20-bit guest address model.
+            v->regs[NOVA_AX]=0;
+            v->flags&=(uint16_t)~CF;
+        }else if(v->regs[NOVA_AX]==0x2403){
+            // No supported A20 switching mechanism is exposed.
+            v->regs[NOVA_AX]=0;v->regs[NOVA_BX]=0;
+            v->flags&=(uint16_t)~CF;
+        }else if(v->regs[NOVA_AX]==0x2400){
+            v->regs[NOVA_AX]=0;v->flags&=(uint16_t)~CF;
+        }
         else {set8(v,4,0x86);v->flags|=CF;}
         return NOVA_BUDGET;
     }
