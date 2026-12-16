@@ -192,6 +192,8 @@ static uint16_t logic_flags(nova_vm *v,uint16_t x,bool word){
 }
 static enum nova_result output(nova_vm *v,uint16_t port,uint8_t b) {
     // Virtual VGA DAC and debug port only. Guest never accesses a host device.
+    // Firmware POST diagnostics and legacy I/O delay are guest-only no-ops.
+    if(port==0x80)return NOVA_BUDGET;
     if(port==0x21){v->pic_mask=b;return NOVA_BUDGET;}
     if(port==0x20){
         // Single supported IRQ: OCW3 selects IRR/ISR; OCW2 acknowledges IRQ0.
