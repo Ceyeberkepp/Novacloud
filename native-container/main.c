@@ -114,14 +114,18 @@ static void seccomp_policy(void){
 }
 #undef ALLOW
 
-static volatile sig_atomic_t child_pid;
+static volatile sig_atomic_t child_pidfd = -1;
 static volatile sig_atomic_t timed_out;
 static void stop_child(int sig){
     if(sig==SIGALRM)timed_out=1;
-    if(child_pid>0)kill((pid_t)child_pid,SIGKILL);
+    int saved_errno=errno;
+    if(child_pidfd>=0)syscall(SYS_pidfd_send_signal,(int)child_pidfd,SIGKILL,NULL,0);
+    errno=saved_errno;
 }
 static void supervise(pid_t child,unsigned wall_seconds,int lifetime_fd){
-    child_pid=(sig_atomic_t)child;
+    int pidfd=(int)syscall(SYS_pidfd_open,child,0);
+    if(pidfd<0){kill(child,SIGKILL);die("open guest pidfd");}
+    child_pidfd=(sig_atomic_t)pidfd;
     struct sigaction sa={.sa_handler=stop_child};
     sigemptyset(&sa.sa_mask);
     if(sigaction(SIGALRM,&sa,NULL)<0||sigaction(SIGTERM,&sa,NULL)<0||sigaction(SIGINT,&sa,NULL)<0){
@@ -138,7 +142,10 @@ static void supervise(pid_t child,unsigned wall_seconds,int lifetime_fd){
     }
     int status;struct rusage usage={0};
     while(wait4(child,&status,0,&usage)<0){if(errno==EINTR)continue;die("wait4");}
-    alarm(0);child_pid=0;close(lifetime_fd);
+    // The pidfd cannot target a recycled PID after wait4 reaps the guest.
+    alarm(0);
+    if(sigprocmask(SIG_BLOCK,&signals,NULL)<0)die("block completed supervisor signals");
+    child_pidfd=-1;close(pidfd);close(lifetime_fd);
     // Linux reports ru_maxrss in KiB; CPU usage is measured, not estimated.
     fprintf(stderr,"nova-usage user_us=%llu system_us=%llu peak_rss_kib=%ld timed_out=%d\n",
         (unsigned long long)usage.ru_utime.tv_sec*1000000ull+(unsigned long long)usage.ru_utime.tv_usec,

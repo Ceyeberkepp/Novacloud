@@ -38,8 +38,9 @@ if command -v python3 >/dev/null 2>&1; then
     python3 - "$root" <<'PY'
 import signal, subprocess, sys
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-signal.signal(signal.SIGCHLD, signal.SIG_IGN)
-p = subprocess.run(["./nova-container", "--wall-seconds", "1", sys.argv[1], "/guest", "timeout"], timeout=8)
+def inherited_dispositions():
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+p = subprocess.run(["./nova-container", "--wall-seconds", "1", sys.argv[1], "/guest", "timeout"], timeout=8, preexec_fn=inherited_dispositions)
 assert p.returncode == 124, p.returncode
 PY
 fi
