@@ -371,6 +371,16 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0x8100]==25&&v->ram[0x8102]==0xcc);
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x4800;v->regs[NOVA_SI]=0xfff0;v->ram[0xfff0]=26;
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&v->ram[0xfff0]==26);
+    // A20 BIOS discovery must never claim an address capability absent from the VM.
+    const uint8_t a20[]={0xcd,0x15,0xf4};
+    load(v,a20,sizeof(a20));v->regs[NOVA_AX]=0x2402;v->flags|=1;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0&&!(v->flags&1));
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x2403;v->regs[NOVA_BX]=0xffff;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0&&v->regs[NOVA_BX]==0&&!(v->flags&1));
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x2400;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0&&!(v->flags&1));
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x2401;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&(v->regs[NOVA_AX]>>8)==0x86);
     // Byte INC/DEC preserve CF and update signed overflow.
     const uint8_t byteinc[]={0xfe,0xc0,0xfe,0xc8,0xf4};
     load(v,byteinc,sizeof(byteinc));v->regs[NOVA_AX]=0xab7f;v->flags=3;
