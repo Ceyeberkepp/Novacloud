@@ -182,7 +182,11 @@ class OriginalCompute {
           try{if(await worker.exited!==0)throw new Error('Native VM worker did not exit cleanly');}finally{clearTimeout(timer);}
         }
       }
-    }finally{this.stop(v);}
+    }finally{
+      this.stop(v);
+      // Do not permit a new worker or offline snapshot until the old process has closed.
+      if(worker)await worker.exited;
+    }
   }
   async start(v){
     if(v.worker&&!v.worker.dead)return;
