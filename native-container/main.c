@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -186,7 +187,11 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
     for(int fd=0;fd<3;fd++){
         struct stat st;
         if(fstat(fd,&st)<0){if(errno==EBADF)continue;die("inspect standard stream");}
-        if(S_ISSOCK(st.st_mode)||S_ISDIR(st.st_mode)||S_ISBLK(st.st_mode)){
+        // Only null and zero character devices are safe inherited streams.
+        // A host TTY, raw memory or other device is not a guest resource.
+        bool safe_char=S_ISCHR(st.st_mode)&&major(st.st_rdev)==1u&&
+            (minor(st.st_rdev)==3u||minor(st.st_rdev)==5u);
+        if(!S_ISREG(st.st_mode)&&!S_ISFIFO(st.st_mode)&&!safe_char){
             errno=EPERM;die("unsafe inherited standard stream");
         }
     }
