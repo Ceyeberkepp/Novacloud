@@ -313,7 +313,8 @@ class OriginalCompute {
         if(action==='restore'){
           const data=readPrivateDisk(rec.disk,v.size);
           if(data.length!==v.size||createHash('sha256').update(data).digest('hex')!==rec.meta.sha256)throw new Error('Snapshot checksum mismatch');
-          privateEntry(v.disk,false);
+          const current=privateEntry(v.disk,false);
+          if(current.nlink!==1||current.size!==v.size)throw new Error('Invalid restore target disk');
           const temp=path.join(path.dirname(v.disk),'.restore-'+randomUUID());
           try{writePrivate(temp,data);fs.renameSync(temp,v.disk);syncDir(path.dirname(v.disk));}
           finally{fs.rmSync(temp,{force:true});}
