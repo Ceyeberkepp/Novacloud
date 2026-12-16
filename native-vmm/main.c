@@ -132,8 +132,8 @@ int main(int argc,char **argv){
     if(argc!=2 && argc!=3){fprintf(stderr,"Usage: %s disk-image.bin [instruction-budget] | --console[-rw|-persistent] disk-image.bin\n",argv[0]);return 2;}
     uint64_t budget=100000;
     if(argc==3&&!console){
-        char *end=NULL;errno=0;unsigned long long value=strtoull(argv[2],&end,10);
-        if(errno||end==argv[2]||*end||value==0||value>10000000){fputs("Budget must be 1..10000000\n",stderr);return 2;}
+        uint64_t value=0;
+        if(!number(argv[2],10,10000000,&value)||value==0){fputs("Budget must be 1..10000000\n",stderr);return 2;}
         budget=(uint64_t)value;
     }
     FILE *input=NULL;int disk_fd=-1;
@@ -165,7 +165,7 @@ int main(int argc,char **argv){
     uint8_t *image=malloc(len);
     if(!image){perror("image allocation");fclose(input);return 2;}
     size_t got=fread(image,1,len,input);int extra=fgetc(input);
-    bool failed=ferror(input)!=0;if(!persistent)fclose(input);
+    bool failed=ferror(input)!=0;if(!persistent){fclose(input);input=NULL;}
     if(failed||got!=len||extra!=EOF){fputs("Image changed or read failed\n",stderr);if(persistent)fclose(input);free(image);return 2;}
     nova_vm *vm=calloc(1,sizeof(*vm));if(!vm){perror("VM allocation");if(persistent)fclose(input);free(image);return 2;}
     if(!(writable?nova_load_writable_disk_image(vm,image,len):nova_load_disk_image(vm,image,len))){fputs("Invalid boot signature\n",stderr);if(persistent)fclose(input);free(image);free(vm);return 2;}
