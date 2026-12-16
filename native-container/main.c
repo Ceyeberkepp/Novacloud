@@ -232,6 +232,13 @@ int main(int argc,char **argv){
     if(argc-arg<2||argv[arg+1][0]!='/'){usage(argv[0]);return 2;}
     uid_t uid=getuid();gid_t gid=getgid();
     if(!uid||!gid||uid!=geteuid()||gid!=getegid()){fputs("Run as an unprivileged user, not root or setuid/setgid.\n",stderr);return 125;}
+    // A blocked or ignored inherited signal must not disable the wall timeout.
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals,SIGALRM);
+    sigaddset(&signals,SIGTERM);
+    sigaddset(&signals,SIGINT);
+    if(sigprocmask(SIG_UNBLOCK,&signals,NULL)<0)die("unblock supervisor signals");
     reserve_standard_streams();
     char *root=realpath(argv[arg],NULL);if(!root)die("resolve rootfs");
     root_check(root,uid);
