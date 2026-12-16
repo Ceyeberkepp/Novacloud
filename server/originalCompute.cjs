@@ -14,6 +14,23 @@ function privateEntry(file,isDir){
   if((isDir?!st.isDirectory():!st.isFile())||st.uid!==process.getuid()||(st.mode&0o077))throw new Error('Native VM state must be private to service user');
   return st;
 }
+function readPrivateDisk(file,size){
+  if(!Number.isInteger(size)||size<512||size>MAX||size%512)throw new Error('Invalid disk size');
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try{
+    const st=fs.fstatSync(fd);
+    if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o077)||st.nlink!==1||st.size!==size)throw new Error('Invalid private disk');
+    const data=Buffer.alloc(size);
+    for(let off=0;off<size;){
+      const n=fs.readSync(fd,data,off,size-off,off);
+      if(!n)throw new Error('Disk truncated');
+      off+=n;
+    }
+    const after=fs.fstatSync(fd);
+    if(after.size!==size||after.mtimeMs!==st.mtimeMs||after.ctimeMs!==st.ctimeMs||after.nlink!==1)throw new Error('Disk changed during read');
+    return data;
+  }finally{fs.closeSync(fd);}
+}
 function writePrivate(file,bytes){
   const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
 }
@@ -280,7 +297,7 @@ class OriginalCompute {
         if(typeof body.name!=='string'||!NAME.test(body.name))throw new Error('Invalid snapshot name');
         if(this.snapshotList(v).length>=SNAPSHOT_LIMIT)throw new Error('Snapshot limit reached');
         if(privateEntry(v.disk,false).size!==v.size)throw new Error('Unexpected disk size');
-        const data=fs.readFileSync(v.disk);
+        const data=readPrivateDisk(v.disk,v.size);
         if(data.length!==v.size)throw new Error('Disk size changed');
         const meta={id:randomUUID(),vm:v.id,name:body.name,size:v.size,created:new Date().toISOString(),sha256:createHash('sha256').update(data).digest('hex')};
         const stage=fs.mkdtempSync(path.join(root,'.creating-'));
@@ -294,7 +311,7 @@ class OriginalCompute {
         const rec=this.snapshotRecord(v,root,body.snapshotId);
         if(body.confirmName!==rec.meta.name)throw new Error('Confirm snapshot name');
         if(action==='restore'){
-          const data=fs.readFileSync(rec.disk);
+          const data=readPrivateDisk(rec.disk,v.size);
           if(data.length!==v.size||createHash('sha256').update(data).digest('hex')!==rec.meta.sha256)throw new Error('Snapshot checksum mismatch');
           privateEntry(v.disk,false);
           const temp=path.join(path.dirname(v.disk),'.restore-'+randomUUID());
