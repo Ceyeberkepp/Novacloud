@@ -317,6 +317,7 @@ class OriginalCompute {
     try{
       const root=this.snapshotRoot(v,action==='create');
       if(action==='create'){
+        if(v.state==='Worker failed')throw new Error('Cannot snapshot a failed VM disk; restore a verified snapshot or restart first');
         if(typeof body.name!=='string'||!NAME.test(body.name))throw new Error('Invalid snapshot name');
         if(this.snapshotList(v).length>=SNAPSHOT_LIMIT)throw new Error('Snapshot limit reached');
         if(privateEntry(v.disk,false).size!==v.size)throw new Error('Unexpected disk size');
