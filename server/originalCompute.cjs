@@ -183,7 +183,7 @@ class OriginalCompute {
     return {host:{acceleration:'nova-interpreter',persistentStorage},images,instances:Array.from(this.instances.values(),v=>this.view(v))};
   }
   view(v){
-    return {id:v.id,name:v.name,status:v.worker&&!v.worker.dead?'Running':'Stopped',os:v.image,
+    return {id:v.id,name:v.name,status:v.state,os:v.image,
       vcpu:1,memoryGb:1/1024,storageGb:v.size/1073741824,privateIp:'Unavailable',publicIp:'Unavailable',ip:'Unavailable',
       type:'NovaCloud native interpreter',zone:'Local',region:'local',environment:'Testing',
       vpc:'Isolated (no networking)',subnet:'Unavailable',securityPolicy:'Administrator-only prototype',hostname:v.name,
@@ -243,7 +243,7 @@ class OriginalCompute {
       const bootUntil=Date.now()+1200;
       v.timer=setInterval(async()=>{
         if(v.generation!==generation||v.busy)return;
-        if(worker.dead){this.stop(v);return;}
+        if(worker.dead){this.stop(v);v.state='Worker failed';return;}
         if(Date.now()<bootUntil||['Halted','Unsupported instruction','I/O fault','Waiting for input'].includes(v.state))return;
         v.busy=true;
         try{
@@ -257,7 +257,7 @@ class OriginalCompute {
           if(Number(match[1])===4)await worker.command('drain');
           if(v.generation!==generation)return;
           this.setFrame(v,frame);v.state=Number(match[1])===4?'Running':states[Number(match[1])];
-        }catch{if(v.generation===generation)this.stop(v);}
+        }catch{if(v.generation===generation){this.stop(v);v.state='Worker failed';}}
         finally{if(v.generation===generation)v.busy=false;}
       },100);
       v.timer.unref();
@@ -307,7 +307,7 @@ class OriginalCompute {
     const v=this.get(id);
     if(!v.disk)throw new Error('Snapshots require persistent native storage');
     if(action==='list')return this.snapshotList(v);
-    if(v.actionBusy||v.worker||v.retiring||v.state!=='Stopped')throw new Error('Stop the VM before changing disk snapshots');
+    if(v.actionBusy||v.worker||v.retiring||!['Stopped','Worker failed'].includes(v.state))throw new Error('Stop the VM before changing disk snapshots');
     v.actionBusy=true;
     try{
       const root=this.snapshotRoot(v,action==='create');
