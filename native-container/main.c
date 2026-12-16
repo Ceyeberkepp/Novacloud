@@ -182,10 +182,11 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
     }
     // Reject inherited sockets and directory handles on standard streams:
     // otherwise guest read/write/openat could bypass network/rootfs isolation.
+    // Raw block devices also bypass the read-only root mount.
     for(int fd=0;fd<3;fd++){
         struct stat st;
         if(fstat(fd,&st)<0){if(errno==EBADF)continue;die("inspect standard stream");}
-        if(S_ISSOCK(st.st_mode)||S_ISDIR(st.st_mode)){
+        if(S_ISSOCK(st.st_mode)||S_ISDIR(st.st_mode)||S_ISBLK(st.st_mode)){
             errno=EPERM;die("unsafe inherited standard stream");
         }
     }
@@ -194,6 +195,13 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
     sigset_t empty;
     sigemptyset(&empty);
     if(sigprocmask(SIG_SETMASK,&empty,NULL)<0)die("reset guest signal mask");
+    // execve preserves ignored dispositions; do not inherit launcher policy.
+    struct sigaction guest_action={.sa_handler=SIG_DFL};
+    sigemptyset(&guest_action.sa_mask);
+    for(int sig=1;sig<NSIG;sig++){
+        if(sig==SIGKILL||sig==SIGSTOP)continue;
+        if(sigaction(sig,&guest_action,NULL)<0&&errno!=EINVAL)die("reset guest signal disposition");
+    }
     limits(cfg);drop_privileges();seccomp_policy();
     char *const env[]={"PATH=/bin:/usr/bin","HOME=/","LANG=C",NULL};
     execve(argv[0],argv,env);die("guest exec");
