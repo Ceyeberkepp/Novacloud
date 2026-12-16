@@ -130,10 +130,12 @@ class OriginalCompute {
       let data;
       try{
         const st=fs.fstatSync(fd);
-        if(!st.isFile()||st.size!==meta.size)throw new Error('Boot image changed');
+        if(!st.isFile()||st.size!==meta.size||st.dev!==image.dev||st.ino!==image.ino||st.mtimeMs!==image.mtimeMs||st.ctimeMs!==image.ctimeMs)throw new Error('Boot image changed');
         data=Buffer.alloc(meta.size);
         let off=0;
         while(off<data.length){const n=fs.readSync(fd,data,off,data.length-off,off);if(!n)throw new Error('Boot image truncated');off+=n;}
+        const after=fs.fstatSync(fd);
+        if(after.size!==st.size||after.mtimeMs!==st.mtimeMs||after.ctimeMs!==st.ctimeMs)throw new Error('Boot image changed during provisioning');
         if(data[510]!==0x55||data[511]!==0xaa)throw new Error('Boot image changed');
       }finally{fs.closeSync(fd);}
       writePrivate(path.join(staging,'disk.raw'),data);
@@ -157,7 +159,7 @@ class OriginalCompute {
       const sig=Buffer.alloc(2);
       if(fs.readSync(fd,sig,0,2,510)!==2||sig[0]!==0x55||sig[1]!==0xaa)throw new Error('Missing boot signature');
     }finally{fs.closeSync(fd);}
-    return {file,bin,size:stat.size};
+    return {file,bin,size:stat.size,dev:stat.dev,ino:stat.ino,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs};
   }
   list(){
     const {root}=this.config();const persistentStorage=Boolean(this.state());
