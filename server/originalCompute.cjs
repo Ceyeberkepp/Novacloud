@@ -31,6 +31,24 @@ function readPrivateDisk(file,size){
     return data;
   }finally{fs.closeSync(fd);}
 }
+function readPrivateMetadata(file){
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try{
+    const st=fs.fstatSync(fd);
+    if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o077)||st.nlink!==1||st.size<1||st.size>4096)throw new Error('Invalid native metadata');
+    const bytes=Buffer.alloc(st.size);
+    for(let off=0;off<bytes.length;){
+      const n=fs.readSync(fd,bytes,off,bytes.length-off,off);
+      if(!n)throw new Error('Metadata truncated');
+      off+=n;
+    }
+    const after=fs.fstatSync(fd);
+    if(after.size!==st.size||after.mtimeMs!==st.mtimeMs||after.ctimeMs!==st.ctimeMs||after.nlink!==1)throw new Error('Metadata changed during read');
+    const value=JSON.parse(bytes.toString('utf8'));
+    if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid native metadata');
+    return value;
+  }finally{fs.closeSync(fd);}
+}
 function writePrivate(file,bytes){
   const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
 }
@@ -109,9 +127,7 @@ class OriginalCompute {
       if(!ID.test(id))continue;
       if(restored.size>=8)throw new Error('Native VM state limit exceeded');
       const dir=path.join(root,id);privateEntry(dir,true);
-      const metadata=path.join(dir,'meta.json'),st=privateEntry(metadata,false);
-      if(st.size>4096)throw new Error('Invalid native VM metadata');
-      const v=JSON.parse(fs.readFileSync(metadata,'utf8'));
+      const v=readPrivateMetadata(path.join(dir,'meta.json'));
       const disk=path.join(dir,'disk.raw'),diskStat=privateEntry(disk,false);
       if(v.id!==id||typeof v.name!=='string'||!NAME.test(v.name)||typeof v.image!=='string'||!IMAGE.test(v.image)||
           !Number.isInteger(v.size)||v.size<512||v.size>MAX||v.size%512||diskStat.size!==v.size||
@@ -266,8 +282,7 @@ class OriginalCompute {
     if(!ID.test(id))throw new Error('Invalid snapshot ID');
     const dir=path.join(root,id);privateEntry(dir,true);
     const file=path.join(dir,'meta.json');
-    if(privateEntry(file,false).size>4096)throw new Error('Invalid snapshot metadata');
-    const meta=JSON.parse(fs.readFileSync(file,'utf8'));
+    const meta=readPrivateMetadata(file);
     const disk=path.join(dir,'disk.raw');
     if(meta.id!==id||meta.vm!==v.id||typeof meta.name!=='string'||!NAME.test(meta.name)||
        meta.size!==v.size||privateEntry(disk,false).size!==v.size||
