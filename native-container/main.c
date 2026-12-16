@@ -61,8 +61,9 @@ static void root_check(const char *root,uid_t uid){
 }
 typedef struct {
     unsigned memory_mib,cpu_seconds,wall_seconds,file_mib,fds,tmp_mib;
+    const char *hostname;
 } run_config;
-static const run_config default_config={128,3,10,1,32,0};
+static const run_config default_config={128,3,10,1,32,0,"novacloud-guest"};
 static void limits(const run_config *cfg){
     const struct {int kind;rlim_t val;} cap[]={
         {RLIMIT_AS,(rlim_t)cfg->memory_mib*1024u*1024u},
@@ -180,7 +181,16 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
 }
 static void usage(const char *name){
     fprintf(stderr,"Usage: %s [--memory-mib N] [--cpu-seconds N] [--wall-seconds N] "
-        "[--file-mib N] [--fds N] [--tmp-mib 0..64] /dedicated/rootfs /absolute/guest-program [args...]\n",name);
+        "[--file-mib N] [--fds N] [--tmp-mib 0..64] [--hostname NAME] /dedicated/rootfs /absolute/guest-program [args...]\n",name);
+}
+static bool valid_hostname(const char *s){
+    size_t n=strlen(s);
+    if(!n||n>63||s[0]=='-'||s[n-1]=='-')return false;
+    for(size_t i=0;i<n;i++){
+        char ch=s[i];
+        if(!((ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='-'))return false;
+    }
+    return true;
 }
 static bool parse_uint(const char *s,unsigned min,unsigned max,unsigned *out){
     if(!*s)return false;
@@ -201,6 +211,12 @@ int main(int argc,char **argv){
         const char *option=argv[arg++];
         if(!strcmp(option,"--"))break;
         if(!strcmp(option,"--help")){usage(argv[0]);return 0;}
+        if(!strcmp(option,"--hostname")){
+            if(arg>=argc||!valid_hostname(argv[arg])){
+                fputs("Invalid guest hostname\n",stderr);return 2;
+            }
+            cfg.hostname=argv[arg++];continue;
+        }
         unsigned *field=NULL,min=1,max=0;
         if(!strcmp(option,"--memory-mib")){field=&cfg.memory_mib;min=16;max=4096;}
         else if(!strcmp(option,"--cpu-seconds")){field=&cfg.cpu_seconds;max=3600;}
@@ -223,7 +239,7 @@ int main(int argc,char **argv){
     char map[80];snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)uid);map_file("/proc/self/uid_map",map);
     map_file("/proc/self/setgroups","deny");snprintf(map,sizeof(map),"0 %lu 1\n",(unsigned long)gid);map_file("/proc/self/gid_map",map);
     if(unshare(CLONE_NEWNS|CLONE_NEWPID|CLONE_NEWNET|CLONE_NEWUTS|CLONE_NEWIPC)<0)die("guest namespaces");
-    if(sethostname("novacloud-guest",sizeof("novacloud-guest")-1)<0)die("guest hostname");
+    if(sethostname(cfg.hostname,strlen(cfg.hostname))<0)die("guest hostname");
     if(setdomainname("novacloud",sizeof("novacloud")-1)<0)die("guest domain name");
     int lifetime[2];
     if(pipe2(lifetime,O_CLOEXEC|O_NONBLOCK)<0)die("supervisor pipe");
