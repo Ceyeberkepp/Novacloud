@@ -22,6 +22,7 @@
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <time.h>
 
 #if !defined(__linux__) || !defined(__x86_64__)
 #error This initial runtime requires Linux x86-64.
@@ -137,6 +138,8 @@ static void supervise(pid_t child,unsigned wall_seconds,int lifetime_fd){
     sigaddset(&signals,SIGALRM);
     sigaddset(&signals,SIGTERM);
     sigaddset(&signals,SIGINT);
+    struct timespec started,finished;
+    if(clock_gettime(CLOCK_MONOTONIC,&started)<0){kill(child,SIGKILL);die("start guest clock");}
     alarm(wall_seconds);
     if(sigprocmask(SIG_UNBLOCK,&signals,NULL)<0){
         kill(child,SIGKILL);die("unblock supervisor signals");
@@ -147,11 +150,15 @@ static void supervise(pid_t child,unsigned wall_seconds,int lifetime_fd){
     alarm(0);
     if(sigprocmask(SIG_BLOCK,&signals,NULL)<0)die("block completed supervisor signals");
     child_pidfd=-1;close(pidfd);close(lifetime_fd);
+    if(clock_gettime(CLOCK_MONOTONIC,&finished)<0)die("finish guest clock");
+    uint64_t elapsed_us=(uint64_t)(finished.tv_sec-started.tv_sec)*1000000ull;
+    if(finished.tv_nsec>=started.tv_nsec)elapsed_us+=(uint64_t)(finished.tv_nsec-started.tv_nsec)/1000u;
+    else elapsed_us-=(uint64_t)(started.tv_nsec-finished.tv_nsec)/1000u;
     // Linux reports ru_maxrss in KiB; CPU usage is measured, not estimated.
-    fprintf(stderr,"nova-usage user_us=%llu system_us=%llu peak_rss_kib=%ld timed_out=%d\n",
+    fprintf(stderr,"nova-usage user_us=%llu system_us=%llu peak_rss_kib=%ld timed_out=%d elapsed_us=%llu\n",
         (unsigned long long)usage.ru_utime.tv_sec*1000000ull+(unsigned long long)usage.ru_utime.tv_usec,
         (unsigned long long)usage.ru_stime.tv_sec*1000000ull+(unsigned long long)usage.ru_stime.tv_usec,
-        usage.ru_maxrss,(int)timed_out);
+        usage.ru_maxrss,(int)timed_out,(unsigned long long)elapsed_us);
     if(timed_out)exit(124);
     if(WIFEXITED(status))exit(WEXITSTATUS(status));
     if(WIFSIGNALED(status))exit(128+WTERMSIG(status));
