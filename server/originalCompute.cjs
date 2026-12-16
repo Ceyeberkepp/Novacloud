@@ -187,7 +187,7 @@ class OriginalCompute {
       vcpu:1,memoryGb:1/1024,storageGb:v.size/1073741824,privateIp:'Unavailable',publicIp:'Unavailable',ip:'Unavailable',
       type:'NovaCloud native interpreter',zone:'Local',region:'local',environment:'Testing',
       vpc:'Isolated (no networking)',subnet:'Unavailable',securityPolicy:'Administrator-only prototype',hostname:v.name,
-      created:v.created,uptime:'Unavailable',cpuUsagePct:0,memUsagePct:0,diskIops:0,networkInMb:0,networkOutMb:0,
+      created:v.created,uptime:v.worker&&!v.worker.dead&&v.startedAt?Math.floor((Date.now()-v.startedAt)/1000)+'s':'Unavailable',executedInstructions:v.executedInstructions??null,cpuUsagePct:0,memUsagePct:0,diskIops:0,networkInMb:0,networkOutMb:0,
       tags:{provider:'nova-native',acceleration:'nova-interpreter'},attachedDisks:[{name:'root',sizeGb:v.size/1073741824,type:v.disk?'raw persistent':'raw read-only',mount:'Guest-managed'}],snapshots:v.disk?this.snapshotList(v):[]};
   }
   get(id){this.state();const v=this.instances.get(id);if(!v)throw new Error('VM not found');return v;}
@@ -234,7 +234,7 @@ class OriginalCompute {
     if(v.disk){bin=this.config().bin;const st=privateEntry(v.disk,false);if(st.nlink!==1||st.size!==v.size)throw new Error('Invalid persistent VM disk');file=v.disk;}
     else ({file,bin}=this.image(v.image));
     const worker=new NativeWorker(bin,file,Boolean(v.disk)), generation=v.generation;
-    v.worker=worker;v.state='Booting';
+    v.worker=worker;v.state='Booting';v.startedAt=Date.now();v.executedInstructions=0;
     try{
       await worker.ready;
       const first=await worker.command('screen');
@@ -249,8 +249,9 @@ class OriginalCompute {
         try{
           const line=await worker.command('run 4000');
           if(v.generation!==generation)return;
-          const match=/^STATE ([0-5]) \d+ [0-9a-f]{4}:[0-9a-f]{4} [0-9a-f]{2}$/.exec(line);
-          if(!match)throw new Error('Invalid VM state');
+          const match=/^STATE ([0-5]) (\d+) [0-9a-f]{4}:[0-9a-f]{4} [0-9a-f]{2}$/.exec(line);
+          if(!match||!Number.isSafeInteger(Number(match[2])))throw new Error('Invalid VM state');
+          v.executedInstructions=Number(match[2]);
           const states=['Halted','Running','Unsupported instruction','I/O fault','Output full','Waiting for input'];
           const frame=await worker.command('screen');
           if(Number(match[1])===4)await worker.command('drain');
