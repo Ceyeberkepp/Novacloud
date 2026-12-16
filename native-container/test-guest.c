@@ -19,6 +19,9 @@ int main(int argc,char **argv){
     if(socket(AF_INET,SOCK_STREAM,0)>=0||errno!=EPERM)return 15;
     if(syscall(SYS_unshare,0)>=0||errno!=EPERM)return 16;
     if(syscall(SYS_clone,0,0,0,0,0)>=0||errno!=EPERM)return 17;
+    struct rlimit self_limit;
+    if(syscall(SYS_prlimit64,0,RLIMIT_NOFILE,NULL,&self_limit)<0)return 39;
+    if(syscall(SYS_prlimit64,2,RLIMIT_NOFILE,NULL,&self_limit)>=0||errno!=EPERM)return 40;
     char b;if(read(9,&b,1)>=0||errno!=EBADF)return 18;
     if(argc>1&&!strcmp(argv[1],"custom")){
         struct rlimit lim;
