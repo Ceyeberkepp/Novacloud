@@ -130,14 +130,14 @@ class OriginalCompute {
       const v=readPrivateMetadata(path.join(dir,'meta.json'));
       const disk=path.join(dir,'disk.raw'),diskStat=privateEntry(disk,false);
       if(v.id!==id||typeof v.name!=='string'||!NAME.test(v.name)||typeof v.image!=='string'||!IMAGE.test(v.image)||
-          !Number.isInteger(v.size)||v.size<512||v.size>MAX||v.size%512||diskStat.size!==v.size||
+          !Number.isInteger(v.size)||v.size<512||v.size>MAX||v.size%512||diskStat.size!==v.size||diskStat.nlink!==1||
           typeof v.created!=='string'||!Number.isFinite(Date.parse(v.created)))throw new Error('Invalid native VM metadata');
       restored.set(id,this.instance(v,disk));
     }
     this.instances=restored;this.stateRoot=root;return root;
   }
   instance(meta,disk=null){
-    return {...meta,disk,worker:null,timer:null,frame:null,state:'Stopped',busy:false,generation:0,actionBusy:false};
+    return {id:meta.id,name:meta.name,image:meta.image,size:meta.size,created:meta.created,disk,worker:null,retiring:null,timer:null,frame:null,state:'Stopped',busy:false,generation:0,actionBusy:false};
   }
   provision(root,meta,image){
     const staging=fs.mkdtempSync(path.join(root,'.creating-'));
@@ -231,7 +231,7 @@ class OriginalCompute {
     this.stop(v);
     if(v.retiring)await v.retiring.exited;
     let file,bin;
-    if(v.disk){bin=this.config().bin;privateEntry(v.disk,false);file=v.disk;}
+    if(v.disk){bin=this.config().bin;const st=privateEntry(v.disk,false);if(st.nlink!==1||st.size!==v.size)throw new Error('Invalid persistent VM disk');file=v.disk;}
     else ({file,bin}=this.image(v.image));
     const worker=new NativeWorker(bin,file,Boolean(v.disk)), generation=v.generation;
     v.worker=worker;v.state='Booting';
