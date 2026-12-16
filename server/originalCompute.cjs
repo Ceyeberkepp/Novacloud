@@ -208,8 +208,11 @@ class OriginalCompute {
   }
   async gracefulStop(v){
     const worker=v.worker;
+    const priorState=v.state;
+    let failed=false;
     v.generation++;clearInterval(v.timer);v.timer=null;v.state='Stopping';
     try{
+      if(v.disk&&worker?.dead)throw new Error('Native VM worker exited before storage flush');
       if(worker&&!worker.dead){
         await worker.chain;
         if(worker.dead&&v.disk)throw new Error('Native VM worker exited before storage flush');
@@ -219,8 +222,10 @@ class OriginalCompute {
           try{if(await worker.exited!==0)throw new Error('Native VM worker did not exit cleanly');}finally{clearTimeout(timer);}
         }
       }
-    }finally{
+    }catch(e){failed=true;throw e;}
+    finally{
       this.stop(v);
+      if(failed||(!worker&&priorState==='Worker failed'))v.state='Worker failed';
       // Do not permit a new worker or offline snapshot until the old process has closed.
       if(worker)await worker.exited;
       if(v.retiring)await v.retiring.exited;
