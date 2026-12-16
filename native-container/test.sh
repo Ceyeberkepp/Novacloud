@@ -34,4 +34,12 @@ if ./nova-container --tmp-mib 65 "$root" /guest; then echo "FAIL: invalid tmp li
 rmdir "$root/tmp"
 ln -s / "$root/tmp"
 if ./nova-container --tmp-mib 1 "$root" /guest; then echo "FAIL: symlink tmp accepted"; exit 1; fi
+if command -v python3 >/dev/null 2>&1; then
+    python3 - "$root" <<'PY'
+import signal, subprocess, sys
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+p = subprocess.run(["./nova-container", "--wall-seconds", "1", sys.argv[1], "/guest", "timeout"], timeout=8)
+assert p.returncode == 124, p.returncode
+PY
+fi
 echo "PASS: resource limits, bounded private temporary storage, timeout and mountpoint validation."
