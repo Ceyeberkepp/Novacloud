@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <sys/utsname.h>
 #include <sys/resource.h>
+#include <sys/vfs.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -35,6 +36,9 @@ int main(int argc,char **argv){
         struct rlimit lim;
         if(getrlimit(RLIMIT_AS,&lim)<0||lim.rlim_cur!=64u*1024u*1024u)return 24;
         if(getrlimit(RLIMIT_CPU,&lim)<0||lim.rlim_cur!=2)return 25;
+        struct statfs capacity;
+        if(statfs("/tmp",&capacity)<0||capacity.f_bsize<=0)return 41;
+        if((unsigned long long)capacity.f_blocks*(unsigned long long)capacity.f_bsize!=1048576ull)return 42;
         fd=open("/tmp/guest-data",O_CREAT|O_EXCL|O_WRONLY,0600);
         if(fd<0)return 26;
         if(write(fd,"nova",4)!=4||close(fd)<0)return 27;
