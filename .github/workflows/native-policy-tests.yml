@@ -1,0 +1,27 @@
+name: Native policy tests
+on:
+  pull_request:
+  push:
+    branches: [nova-cloud-foundation-spec]
+permissions:
+  contents: read
+jobs:
+  policies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run standalone Python policy modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          count=0
+          for file in native-container/*.py; do
+            if grep -q 'unittest.main()' "$file"; then
+              timeout 30s python3 "$file"
+              count=$((count+1))
+            fi
+          done
+          echo "Executed $count policy modules"
+          if [ "$count" -eq 0 ]; then echo "No integrated policy modules yet"; fi
