@@ -225,6 +225,8 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
         if(sig==SIGKILL||sig==SIGSTOP)continue;
         if(sigaction(sig,&guest_action,NULL)<0&&errno!=EINVAL)die("reset guest signal disposition");
     }
+    // Do not inherit an arbitrary launcher file-creation mask.
+    umask(0077);
     limits(cfg);drop_privileges();seccomp_policy();
     char *const env[]={"PATH=/bin:/usr/bin","HOME=/","LANG=C",NULL};
     execve(argv[0],argv,env);die("guest exec");
