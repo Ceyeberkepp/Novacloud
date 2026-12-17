@@ -117,6 +117,8 @@ static void seccomp_policy(void){
         ALLOW(unlinkat),ALLOW(unlink),ALLOW(mkdirat),ALLOW(mkdir),ALLOW(rmdir),
         ALLOW(renameat),ALLOW(renameat2),ALLOW(rename),ALLOW(getdents64),
         ALLOW(ftruncate),ALLOW(fsync),ALLOW(fdatasync),ALLOW(umask),
+        // Report filesystem capacity for bounded scratch storage.
+        ALLOW(statfs),ALLOW(fstatfs),
         ALLOW(execve),ALLOW(exit),ALLOW(exit_group),
         BPF_STMT(BPF_RET|BPF_K,SECCOMP_RET_ERRNO|(EPERM&SECCOMP_RET_DATA))
     };
