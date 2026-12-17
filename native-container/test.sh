@@ -5,6 +5,19 @@ trap 'rm -rf "$root"' EXIT HUP INT TERM
 cp ./test-guest "$root/guest"
 : > "$root/.nova-rootfs"
 chmod 0600 "$root/.nova-rootfs"
+# Validate marker and root ownership policy before namespace setup.
+mv "$root/.nova-rootfs" "$root/marker.saved"
+if ./nova-container "$root" /guest; then echo "FAIL: missing marker accepted"; exit 1; fi
+ln -s marker.saved "$root/.nova-rootfs"
+if ./nova-container "$root" /guest; then echo "FAIL: symlink marker accepted"; exit 1; fi
+rm "$root/.nova-rootfs"
+mv "$root/marker.saved" "$root/.nova-rootfs"
+chmod 0666 "$root/.nova-rootfs"
+if ./nova-container "$root" /guest; then echo "FAIL: writable marker accepted"; exit 1; fi
+chmod 0600 "$root/.nova-rootfs"
+chmod 0777 "$root"
+if ./nova-container "$root" /guest; then echo "FAIL: writable root accepted"; exit 1; fi
+chmod 0700 "$root"
 if ./nova-container / /bin/true; then echo "FAIL: host root accepted"; exit 1; fi
 if ./nova-container "$root" relative; then echo "FAIL: relative guest path accepted"; exit 1; fi
 if ./nova-container --memory-mib 42949672960 "$root" /guest; then echo "FAIL: invalid memory accepted"; exit 1; fi
