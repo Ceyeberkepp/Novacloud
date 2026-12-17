@@ -32,6 +32,10 @@ int main(int argc,char **argv){
         if(getrlimit(RLIMIT_NOFILE,&lim)<0||lim.rlim_cur!=16)return 23;
     }
     if(argc>1&&!strcmp(argv[1],"timeout")){sleep(5);return 23;}
+    if(argc>1&&!strcmp(argv[1],"inodes")){
+        struct statfs fs;
+        if(statfs("/tmp",&fs)<0||fs.f_files!=32)return 45;
+    }
     if(argc>1&&!strcmp(argv[1],"scratch")){
         struct rlimit lim;
         if(getrlimit(RLIMIT_AS,&lim)<0||lim.rlim_cur!=64u*1024u*1024u)return 24;
