@@ -21,6 +21,10 @@ for invalid in "" "-bad" "bad-" "bad.name" "BAD"; do
 done
 
 mkdir "$root/tmp"
+./nova-container --tmp-mib 1 --tmp-inodes 32 "$root" /guest inodes
+status=0
+./nova-container --tmp-inodes 15 "$root" /guest || status=$?
+test "$status" -eq 2
 ./nova-container --memory-mib 64 --cpu-seconds 2 --wall-seconds 5 --tmp-mib 1 "$root" /guest scratch
 test -z "$(ls -A "$root/tmp")"
 set +e
