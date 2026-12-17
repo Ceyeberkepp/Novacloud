@@ -62,10 +62,10 @@ static void root_check(const char *root,uid_t uid){
     if(close(marker)<0||close(fd)<0)die("close rootfs");
 }
 typedef struct {
-    unsigned memory_mib,cpu_seconds,wall_seconds,file_mib,fds,tmp_mib;
+    unsigned memory_mib,cpu_seconds,wall_seconds,file_mib,fds,tmp_mib,tmp_inodes;
     const char *hostname;
 } run_config;
-static const run_config default_config={128,3,10,1,32,0,"novacloud-guest"};
+static const run_config default_config={128,3,10,1,32,0,4096,"novacloud-guest"};
 static void limits(const run_config *cfg){
     const struct {int kind;rlim_t val;} cap[]={
         {RLIMIT_AS,(rlim_t)cfg->memory_mib*1024u*1024u},
@@ -196,7 +196,7 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
         if(lstat("/tmp",&st)<0)die("guest /tmp mountpoint");
         if(!S_ISDIR(st.st_mode)){errno=ENOTDIR;die("guest /tmp must be a directory");}
         char options[100];
-        snprintf(options,sizeof(options),"size=%um,nr_inodes=4096,mode=1777",cfg->tmp_mib);
+        snprintf(options,sizeof(options),"size=%um,nr_inodes=%u,mode=1777",cfg->tmp_mib,cfg->tmp_inodes);
         if(mount("tmpfs","/tmp","tmpfs",MS_NODEV|MS_NOSUID|MS_NOEXEC,options)<0)die("private tmpfs");
     }
     // Reject inherited sockets and directory handles on standard streams:
@@ -231,7 +231,7 @@ static void guest(const char *root,char **argv,const run_config *cfg,int lifetim
 }
 static void usage(const char *name){
     fprintf(stderr,"Usage: %s [--memory-mib N] [--cpu-seconds N] [--wall-seconds N] "
-        "[--file-mib N] [--fds N] [--tmp-mib 0..64] [--hostname NAME] /dedicated/rootfs /absolute/guest-program [args...]\n",name);
+        "[--file-mib N] [--fds N] [--tmp-mib 0..64] [--tmp-inodes 16..4096] [--hostname NAME] /dedicated/rootfs /absolute/guest-program [args...]\n",name);
 }
 static bool valid_hostname(const char *s){
     size_t n=strlen(s);
@@ -274,6 +274,7 @@ int main(int argc,char **argv){
         else if(!strcmp(option,"--file-mib")){field=&cfg.file_mib;max=1024;}
         else if(!strcmp(option,"--fds")){field=&cfg.fds;min=3;max=1024;}
         else if(!strcmp(option,"--tmp-mib")){field=&cfg.tmp_mib;min=0;max=64;}
+        else if(!strcmp(option,"--tmp-inodes")){field=&cfg.tmp_inodes;min=16;max=4096;}
         if(!field||arg>=argc||!parse_uint(argv[arg],min,max,field)){
             fprintf(stderr,"Invalid resource option: %s\n",option);usage(argv[0]);return 2;
         }
