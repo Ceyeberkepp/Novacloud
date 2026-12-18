@@ -22,6 +22,89 @@ import {
 import { NetworkTopologyNode, VlanNetworkMapping } from '../../types';
 import { api } from '../../services/api';
 
+/** Static diagram only; not discovered infrastructure or measured health. */
+const TOPOLOGY_NODES: NetworkTopologyNode[] = [
+  {
+    "id": "node-internet",
+    "label": "Internet Edge",
+    "type": "internet",
+    "connections": [
+      "node-firewall"
+    ],
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  },
+  {
+    "id": "node-firewall",
+    "label": "Edge Firewall",
+    "type": "firewall",
+    "connections": [
+      "node-alb"
+    ],
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  },
+  {
+    "id": "node-alb",
+    "label": "Application Load Balancer",
+    "type": "loadbalancer",
+    "connections": [
+      "node-vm-bastion",
+      "node-vm-web01",
+      "node-vm-app01"
+    ],
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  },
+  {
+    "id": "node-vm-bastion",
+    "label": "nova-bastion-01",
+    "type": "vm",
+    "connections": [],
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  },
+  {
+    "id": "node-vm-web01",
+    "label": "nova-web-01",
+    "type": "vm",
+    "connections": [
+      "node-vm-app01"
+    ],
+    "ip": "10.15.2.141",
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  },
+  {
+    "id": "node-vm-app01",
+    "label": "nova-app-01",
+    "type": "vm",
+    "connections": [
+      "node-db-pg",
+      "node-storage"
+    ],
+    "ip": "10.15.2.142",
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  },
+  {
+    "id": "node-db-pg",
+    "label": "cyverax-db01",
+    "type": "database",
+    "connections": [],
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  },
+  {
+    "id": "node-storage",
+    "label": "cyverax-blob-prod",
+    "type": "storage",
+    "connections": [],
+    "status": "Warning",
+    "details": "Illustrative topology only. Live inventory and health are not connected."
+  }
+];
+
 interface NetworkingViewProps {
   themeMode: 'dark' | 'light';
   activeSubTab?: string;
@@ -103,7 +186,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
     try {
       const res = await api.verifyVlanIsolation();
       setIsolationResult(res);
-      showToast('Completed Hardware EVPN/VXLAN Packet Isolation Verification: 0% Cross-Talk.');
+      showToast(`Isolation verification reported ${res.leakedPackets} leaked packets across ${res.testedPairsCount} tested pairs.`);
     } catch (e) {
       console.error(e);
       showToast('Isolation verification is unavailable until a real network provider is connected.');
@@ -123,7 +206,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
     e.preventDefault();
     if (!newVpcName.trim()) return;
     setIsCreateVpcOpen(false);
-    showToast(`VPC ${newVpcName} (${newVpcCidr}) created and registered with Anycast routing.`);
+    showToast('VPC creation is unavailable until the native networking controller is connected.');
     setNewVpcName('');
   };
 
@@ -248,11 +331,11 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
                   VPC TOPOLOGY MAP
                 </span>
                 <span className={isLight ? 'text-slate-300' : 'text-slate-600'}>|</span>
-                <span>Click any node to inspect live interfaces & latency</span>
+                <span>Preview only — select a node to inspect its example configuration</span>
               </div>
               <div className="flex items-center gap-3 text-[11px] font-mono">
                 <span className="flex items-center gap-1 text-emerald-600">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span> Ingress OK
+                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span> Ingress path
                 </span>
                 <span className="flex items-center gap-1 text-cyan-600">
                   <span className="w-2 h-2 rounded-full bg-cyan-500"></span> East-West Mesh
@@ -323,7 +406,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
                           {node.label}
                         </div>
                         <div className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          WAF L3/L4/L7 Active
+                          Example WAF L3/L4/L7
                         </div>
                       </div>
                     </div>
@@ -360,7 +443,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
                           {node.label}
                         </div>
                         <div className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          IP: 54.210.88.100
+                          Example load balancer
                         </div>
                       </div>
                     </div>
@@ -560,8 +643,8 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
                       {selectedNode.label}
                     </h3>
                   </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-semibold">
-                    {selectedNode.status}
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 border border-amber-500/20 font-semibold">
+                    Preview
                   </span>
                 </div>
 
@@ -599,7 +682,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
 
                   <div>
                     <label className={`block text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      Operational Details
+                      Preview Details
                     </label>
                     <p className={`mt-0.5 leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
                       {selectedNode.details}
@@ -649,7 +732,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
               </div>
             ) : (
               <div className="text-center py-16 text-slate-400 text-xs">
-                Select any network node on the left topology canvas to view traffic metrics and configuration.
+                Select a diagram node to view example configuration. Live metrics are not connected.
               </div>
             )}
           </div>
@@ -954,7 +1037,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
             Active and bound to VPC <strong>vpc-atl-prod-01</strong>. All routing policies and hardware offloads are managed by the Anycast mesh.
           </p>
           <button
-            onClick={() => showToast(`Synchronized settings for ${activeTab}.`)}
+            onClick={() => showToast('Policy application is unavailable until the native networking controller is connected.')}
             className="px-3 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded transition-colors cursor-pointer"
           >
             Apply Active Policy
@@ -1087,8 +1170,8 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
                 )}
                 <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
                   {activeInspectorModal === 'routing'
-                    ? `Routing Table: ${selectedNode.label}`
-                    : `Security & Firewall Policy: ${selectedNode.label}`}
+                    ? `Example Routing Table: ${selectedNode.label}`
+                    : `Example Security & Firewall Policy: ${selectedNode.label}`}
                 </h3>
               </div>
               <button
