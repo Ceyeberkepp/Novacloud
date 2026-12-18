@@ -1,0 +1,15 @@
+name: Native policy tests
+on:
+  pull_request:
+  push:
+    branches: [nova-cloud-foundation-spec, main]
+permissions:
+  contents: read
+jobs:
+  policies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run required native unit and integration tests
+        run: python3 native-container/run_policy_tests.py
