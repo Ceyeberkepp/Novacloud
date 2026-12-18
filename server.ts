@@ -384,6 +384,16 @@ app.post('/api/native/compute/:id/action',requireNovaAdmin,async(req,res)=>{
   catch(e){res.status(409).json({error:e instanceof Error?e.message:'Action failed'});}
 });
 
+// Read-only diagnostic for an existing stopped original VM; no user-supplied host paths.
+app.post('/api/native/compute/:id/boot-probe',requireNovaAdmin,async(req,res)=>{
+  if(req.get('origin')!==req.protocol+'://'+req.get('host'))return res.status(403).json({error:'Invalid origin'});
+  const budget=req.body?.budget ?? 100000;
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(req.params.id)||!Number.isInteger(budget)||budget<1||budget>10000000)return res.status(400).json({error:'Invalid diagnostic request'});
+  if(!originalCompute.configured())return res.status(503).json({error:'Original NovaCloud engine unavailable'});
+  try{res.set('Cache-Control','no-store').json(await originalCompute.bootProbe(req.params.id,budget));}
+  catch{res.status(409).json({error:'Native boot diagnostic unavailable or failed'});}
+});
+
 // Offline, checksummed disk snapshots for the original native VM engine.
 app.get('/api/native/compute/:id/snapshots',requireNovaAdmin,(req,res)=>{
   try{res.set('Cache-Control','no-store').json(originalCompute.snapshot(req.params.id,'list'));}
