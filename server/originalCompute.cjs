@@ -1,7 +1,7 @@
 // NovaCloud-owned real-mode VM process controller. No hypervisor or VNC relay.
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { randomUUID, createHash } = require('node:crypto');
 const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.(?:img|bin|raw)$/i;
 const MAX = 16 * 1024 * 1024;
@@ -97,7 +97,7 @@ class NativeWorker {
   }
 }
 class OriginalCompute {
-  constructor() {this.instances=new Map();this.stateRoot=undefined;}
+  constructor() {this.instances=new Map();this.stateRoot=undefined;this.probeBusy=false;}
   configured(){return Boolean(process.env.NOVA_NATIVE_IMAGE_DIR);}
   config(){
     if(!this.configured())throw new Error('Set NOVA_NATIVE_IMAGE_DIR and build native-vmm first');
@@ -349,6 +349,28 @@ class OriginalCompute {
       }else throw new Error('Invalid snapshot action');
       return this.snapshotList(v);
     }finally{v.actionBusy=false;}
+  }
+  async bootProbe(id,budget=100000){
+    if(!Number.isInteger(budget)||budget<1||budget>10000000)throw new Error('Invalid instruction budget');
+    const v=this.get(id);
+    if(this.probeBusy||v.actionBusy||v.worker||v.retiring||v.state!=='Stopped')throw new Error('Boot probe requires a stopped VM and idle probe worker');
+    this.probeBusy=true;v.actionBusy=true;
+    try{
+      let file,bin;
+      if(v.disk){bin=this.config().bin;const st=privateEntry(v.disk,false);if(st.nlink!==1||st.size!==v.size)throw new Error('Invalid persistent VM disk');file=v.disk;}
+      else ({file,bin}=this.image(v.image));
+      const lines=await new Promise((resolve,reject)=>{
+        const child=execFile(bin,['--console',file],{timeout:5000,killSignal:'SIGKILL',maxBuffer:16384,encoding:'ascii',env:{PATH:'/usr/bin:/bin',LANG:'C'}},(err,stdout)=>{
+          if(err)reject(new Error('Native diagnostic failed'));else resolve(stdout.split('\n'));
+        });
+        child.stdin.on('error',()=>{}); // callback reports child failure, including early input rejection
+        child.stdin.end('run '+budget+'\ndrain\nquit\n');
+      });
+      const state=/^STATE ([0-5]) (0|[1-9][0-9]{0,7}) ([0-9a-f]{4}):([0-9a-f]{4}) ([0-9a-f]{2})$/.exec(lines[1]||'');
+      const output=/^OUTPUT (0|[1-9][0-9]{0,3}) ([0-9a-f]*)$/.exec(lines[2]||'');
+      if(lines.length!==5||lines[0]!=='NOVA-CONSOLE 1'||lines[3]!=='OK quit'||lines[4]!==''||!state||!output||Number(state[2])>budget||Number(output[1])>4096||output[2].length!==2*Number(output[1]))throw new Error('Invalid native diagnostic report');
+      return {diagnostic:true,readOnly:true,result:['halted','budget','unsupported','io_fault','output_full','wait_input'][Number(state[1])],instructions:Number(state[2]),cs:state[3],ip:state[4],faultOpcode:state[5],outputBytes:Number(output[1])};
+    }finally{v.actionBusy=false;this.probeBusy=false;}
   }
   async action(id,action,confirmName){
     const v=this.get(id);
