@@ -28,7 +28,7 @@ def main():
     print("Executed:",found,"Failed:",failures)
     if failures or found != len(MODULES):
         return 1
-    for name in ("test_controller_integration.py","test_storage_ha_integration.py"):
+    for name in ("test_controller_integration.py","test_storage_ha_integration.py","test_controller_store.py"):
         if not (root/"tests"/name).is_file():
             print("MISSING INTEGRATION TEST:",name)
             return 1
