@@ -25,7 +25,9 @@ int main(void){
     const uint8_t loop[]={0xeb,0xfe};load(v,loop,sizeof(loop));
     assert(nova_run(v,100)==NOVA_BUDGET&&v->instructions==100&&v->ip==NOVA_BOOT_ADDRESS);
     const uint8_t bad[]={0x0f,0x01};load(v,bad,sizeof(bad));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
-    const uint8_t io[]={0xb0,1,0xe6,0x80};load(v,io,sizeof(io));assert(nova_run(v,8)==NOVA_IO_FAULT&&v->output_len==0);
+    const uint8_t io[]={0xb0,1,0xe6,0x81};load(v,io,sizeof(io));assert(nova_run(v,8)==NOVA_IO_FAULT&&v->output_len==0);
+    const uint8_t delay_port[]={0xb0,1,0xe6,0x80,0xf4};
+    load(v,delay_port,sizeof(delay_port));assert(nova_run(v,8)==NOVA_HALTED&&v->output_len==0);
     const uint8_t call[]={0xe8,1,0,0xf4,0xb8,0x34,0x12,0xc3};load(v,call,sizeof(call));assert(nova_run(v,10)==NOVA_HALTED&&v->regs[NOVA_AX]==0x1234&&v->regs[NOVA_SP]==NOVA_BOOT_ADDRESS);
     // DS:BX+SI, SS:BP+disp8, direct absolute addresses, segment override.
     const uint8_t mem[]={0xb8,0x00,0x10,0x8e,0xd8,0xb8,0x00,0x20,0x8e,0xd0,
@@ -396,6 +398,13 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_CX]==0xc000&&(v->flags&0x801)==0x801);
     const uint8_t badinc[]={0xfe,0xd0};
     load(v,badinc,sizeof(badinc));assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS);
+    // Explicit display page selection must not reset the cursor or screen.
+    const uint8_t page_select[]={0xcd,0x10,0xf4};
+    load(v,page_select,sizeof(page_select));v->regs[NOVA_AX]=0x0500;
+    v->cursor_row=4;v->cursor_col=7;v->ram[NOVA_TEXT_ADDRESS]=0x41;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->cursor_row==4&&v->cursor_col==7&&v->ram[NOVA_TEXT_ADDRESS]==0x41);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0501;
+    assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS&&v->cursor_row==4&&v->cursor_col==7&&v->ram[NOVA_TEXT_ADDRESS]==0x41);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }

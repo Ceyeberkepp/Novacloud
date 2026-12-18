@@ -1,0 +1,18 @@
+name: Native VMM tests
+on:
+  pull_request:
+  push:
+    branches: [nova-cloud-foundation-spec, main]
+permissions:
+  contents: read
+jobs:
+  native-vmm:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C native-vmm all test
+      - name: Address and undefined behavior sanitizer
+        run: |
+          make -C native-vmm clean
+          make -C native-vmm test CFLAGS='-std=c17 -O1 -g -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer'

@@ -259,6 +259,12 @@ static enum nova_result video_bios(nova_vm *v){
         if(fn==0x0c)v->ram[pos]=get8(v,0);else set8(v,0,v->ram[pos]);
         return NOVA_BUDGET;
     }
+    // Only page zero is backed by the native display device.
+    // Accept an explicit selection of that page, reject all others.
+    if(fn==5){
+        if(get8(v,0)!=0)return NOVA_UNSUPPORTED;
+        return NOVA_BUDGET;
+    }
     if(fn==2 && get8(v,7)==0){
         unsigned row=get8(v,6),col=get8(v,2);
         if(row>=NOVA_TEXT_ROWS||col>=NOVA_TEXT_COLS)return NOVA_UNSUPPORTED;
