@@ -21,3 +21,9 @@ Use `--tmp-mib 0..64` (default 0) to provide private writable temporary storage 
 ```
 
 A supervisor-lifetime pipe closes the race between fork and setting the parent-death signal; it is closed before exec. The smoke test covers temporary file operations and exhaustion, no underlying rootfs changes, wall timeout exit code 124, and refusal of symlink mountpoints. The operator must exclusively control the dedicated rootfs and inherited stdio. This remains a single-process prototype rather than a production tenant boundary.
+
+### Scratch capacity and workload accounting
+
+The private tmpfs exposes filesystem capacity through statfs/fstatfs. Its configured size is a ceiling, not a reservation. The supervisor emits `nova-usage` on stderr with user_us, system_us, peak_rss_kib, timed_out and elapsed_us. These are per-process measurements, not tenant billing or cgroup aggregate usage. Persistent volumes remain unimplemented. The `--hostname` option accepts a lowercase DNS label of 1–63 characters, without leading or trailing hyphens.
+
+The optional `--tmp-inodes 16..4096` sets a private tmpfs inode ceiling (default 4096). Guest creation uses a deterministic private umask of 0077. Neither limits nor parser establish a production-grade tenant boundary.

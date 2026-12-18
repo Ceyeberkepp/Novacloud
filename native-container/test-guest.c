@@ -6,6 +6,7 @@
 #include <sys/utsname.h>
 #include <sys/resource.h>
 #include <sys/vfs.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -32,6 +33,10 @@ int main(int argc,char **argv){
         if(getrlimit(RLIMIT_NOFILE,&lim)<0||lim.rlim_cur!=16)return 23;
     }
     if(argc>1&&!strcmp(argv[1],"timeout")){sleep(5);return 23;}
+    if(argc>1&&!strcmp(argv[1],"inodes")){
+        struct statfs fs;
+        if(statfs("/tmp",&fs)<0||fs.f_files!=32)return 45;
+    }
     if(argc>1&&!strcmp(argv[1],"scratch")){
         struct rlimit lim;
         if(getrlimit(RLIMIT_AS,&lim)<0||lim.rlim_cur!=64u*1024u*1024u)return 24;
@@ -42,6 +47,10 @@ int main(int argc,char **argv){
         fd=open("/tmp/guest-data",O_CREAT|O_EXCL|O_WRONLY,0600);
         if(fd<0)return 26;
         if(write(fd,"nova",4)!=4||close(fd)<0)return 27;
+        int private_fd=open("/tmp/private-mode",O_CREAT|O_EXCL|O_WRONLY,0666);
+        struct stat mode;
+        if(private_fd<0||fstat(private_fd,&mode)<0||(mode.st_mode&0777)!=0600)return 43;
+        if(close(private_fd)<0||unlink("/tmp/private-mode")<0)return 44;
         if(rename("/tmp/guest-data","/tmp/moved")<0)return 28;
         fd=open("/tmp/moved",O_RDONLY);if(fd<0)return 29;
         char data[4];if(read(fd,data,sizeof(data))!=4||memcmp(data,"nova",4)||close(fd)<0)return 30;
