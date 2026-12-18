@@ -155,13 +155,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
   const [vlanMatrix, setVlanMatrix] = useState<VlanNetworkMapping[]>([]);
   const [loadingVlans, setLoadingVlans] = useState(false);
   const [isVerifyingVlans, setIsVerifyingVlans] = useState(false);
-  const [isolationResult, setIsolationResult] = useState<{
-    status: string;
-    testedPairsCount: number;
-    isolatedPairsCount: number;
-    leakedPackets: number;
-    results: any[];
-  } | null>(null);
+  const [isolationResult, setIsolationResult] = useState<Awaited<ReturnType<typeof api.verifyVlanIsolation>> | null>(null);
 
   const fetchVlans = async () => {
     setLoadingVlans(true);
@@ -183,10 +177,14 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
 
   const handleVerifyIsolation = async () => {
     setIsVerifyingVlans(true);
+    setIsolationResult(null);
     try {
       const res = await api.verifyVlanIsolation();
+      if (typeof res.leakageDetected !== 'boolean' || !Number.isSafeInteger(res.crossTenantPacketsAttempted) || res.crossTenantPacketsAttempted <= 0 || !Number.isSafeInteger(res.crossTenantPacketsDropped) || res.crossTenantPacketsDropped < 0 || res.crossTenantPacketsDropped > res.crossTenantPacketsAttempted || !Number.isSafeInteger(res.testedVlans) || res.testedVlans < 2) {
+        throw new Error('Invalid or inconclusive isolation report');
+      }
       setIsolationResult(res);
-      showToast(`Isolation verification reported ${res.leakedPackets} leaked packets across ${res.testedPairsCount} tested pairs.`);
+      showToast('Isolation report received. Review the returned packet counts.');
     } catch (e) {
       console.error(e);
       showToast('Isolation verification is unavailable until a real network provider is connected.');
@@ -853,7 +851,7 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
           {isolationResult && (
             <div
               className={`p-4 rounded-xl border space-y-2 ${
-                isolationResult.leakedPackets === 0
+                !isolationResult.leakageDetected && isolationResult.crossTenantPacketsAttempted === isolationResult.crossTenantPacketsDropped
                   ? isLight
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                     : 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
@@ -862,17 +860,17 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                  {isolationResult.leakageDetected || isolationResult.crossTenantPacketsDropped !== isolationResult.crossTenantPacketsAttempted ? <AlertTriangle className="w-5 h-5 text-red-500" /> : <CheckCircle2 className="w-5 h-5 text-emerald-500" />}
                   <span className="text-xs font-bold uppercase tracking-wider font-mono">
-                    HARDWARE SDN ISOLATION TEST: PASSED (0% CROSS-TENANT LEAKAGE)
+                    {isolationResult.leakageDetected || isolationResult.crossTenantPacketsDropped !== isolationResult.crossTenantPacketsAttempted ? 'Reported isolation failure' : 'Reported isolation pass'}
                   </span>
                 </div>
                 <span className="text-xs font-mono font-semibold">
-                  {isolationResult.isolatedPairsCount} / {isolationResult.testedPairsCount} Tenant Pairs Tested
+                  {isolationResult.testedVlans} VLANs reported tested
                 </span>
               </div>
               <p className="text-xs">
-                Injected 1,000 synthetic ARP/ICMP packets across tenant VLAN boundaries. 100% of inter-VLAN ingress packets were dropped at the OpenFlow/EVPN table layer. No client instance can observe another client&apos;s packets.
+                Backend reported {isolationResult.crossTenantPacketsDropped} of {isolationResult.crossTenantPacketsAttempted} attempted cross-tenant packets dropped. This report is not independent proof of hardware isolation.
               </p>
             </div>
           )}
