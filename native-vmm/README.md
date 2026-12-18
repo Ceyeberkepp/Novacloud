@@ -86,3 +86,7 @@ Persistent native VMs support up to eight named disk snapshots. Stop the VM befo
 ### Native boot hardware discovery
 
 The firmware now initializes the BIOS data area with conventional memory and display equipment information, and reports the virtual boot drive count. INT 11h and 12h return equipment and conventional memory; INT 15h AH=88h reports zero extended memory since the interpreter is still limited to a 20-bit address bus. INT 13h AH=48h supplies a bounded 26-byte extended drive parameter packet with virtual sector count, synthetic geometry and 512-byte sector size. No host memory or host disk information is exposed. E820, protected mode, and modern OS boot remain separate work.
+
+### A20 capability boundary
+
+The real-mode interpreter has a fixed 20-bit address model. BIOS INT 15h AX=2402 reports A20 disabled; AX=2403 reports no switching mechanisms; AX=2400 succeeds as an idempotent disable. AX=2401 fails explicitly. This is not protected-mode or extended-memory support.
