@@ -144,6 +144,63 @@ class TransportTests(unittest.TestCase):
         self.assertNotEqual(refused.returncode,0)
         self.assertEqual(refused.stdout,"")
 
+    def test_sync_retry_and_repeat_receiver(self):
+        self.directory.chmod(0o700)
+        root=pathlib.Path(self.tmp.name)
+        def config(name,extra):
+            file=root/(name+".json")
+            value=dict(ca=str(self.root/"ca.pem"),cert=str(self.root/f"{name}.pem"),key=str(self.root/f"{name}.key"),**extra)
+            file.write_text(json.dumps(value))
+            file.chmod(0o600)
+            return file
+        receiver=config("server",dict(directory=str(self.directory),database=str(self.db),
+                                     peer_scopes={self.fingerprint("peer"):[["tenant-a","disk"]]}))
+        sender=config("peer",dict(server_fingerprint=self.pin))
+        cli=str(pathlib.Path(__file__).resolve().parents[1]/"replica_cli.py")
+        source=root/"source.raw"
+        source.write_bytes(b"first")
+        state=root/"outbox.db"
+        def sync(port,*extra):
+            return subprocess.run([sys.executable,cli,"sync","--config",str(sender),"--host","127.0.0.1",
+                                   "--port",str(port),"--tenant","tenant-a","--volume","disk",
+                                   "--peer","node-b","--state",str(state),"--source",str(source),
+                                   "--timeout","2",*extra],capture_output=True,text=True,timeout=5)
+        with socket.socket() as closed:
+            closed.bind(("127.0.0.1",0))
+            failed=sync(closed.getsockname()[1])
+            self.assertNotEqual(failed.returncode,0)
+        with sqlite3.connect(state) as db:
+            self.assertEqual(db.execute("SELECT generation FROM replica_source").fetchone(),(1,))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM replica_ack").fetchone(),(0,))
+        with subprocess.Popen([sys.executable,cli,"receive","--config",str(receiver),"--port","0",
+                               "--timeout","8","--attempts","3"],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as process:
+            try:
+                self.assertTrue(select.select([process.stdout],[],[],5)[0])
+                port=json.loads(process.stdout.readline())["port"]
+                result=sync(port)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(json.loads(result.stdout)["generation"],1)
+                skipped=sync(port)
+                self.assertEqual(skipped.returncode,0,skipped.stderr)
+                self.assertEqual(json.loads(skipped.stdout)["status"],"previously_acknowledged")
+                source.write_bytes(b"second")
+                result=sync(port)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(json.loads(result.stdout)["generation"],2)
+                forced=sync(port,"--force")
+                self.assertEqual(forced.returncode,0,forced.stderr)
+                self.assertEqual(json.loads(forced.stdout)["generation"],2)
+                out,err=process.communicate(timeout=10)
+                self.assertEqual(process.returncode,0,err)
+                self.assertEqual(json.loads(out),{"attempts":3,"succeeded":3})
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(current(db,"tenant-a","disk").generation,2)
+            self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
+
     def test_scope_pin_and_integrity_fail_closed(self):
         data=b"nova"
         self.transfer(data,self.manifest(data),peer="other",success=False)
