@@ -82,6 +82,20 @@ The receiver exits after one attempt. Repeat the receiver for each transfer.
 A failed attempt is not a successful replication. On interruption, inspect the
 catalog and directory; unreferenced files are retained for later safe cleanup.
 
+## Verify the receiver
+
+On the receiving node, independently check the catalog and the complete
+replica file. No TLS private key is needed for this local inspection.
+
+```sh
+python3 native-container/replica_cli.py inspect --database /home/nova/lab/catalog.db \
+  --directory /home/nova/lab/replicas --tenant tenant-a --volume disk
+```
+
+Only `verified` returns exit code zero. A missing or corrupted replica returns
+a nonzero code and explicit status; the command does not repair or promote it.
+Compare the reported generation and digest to the sender receipt.
+
 This is a bounded lab prototype (16 MiB by default, explicit maximum up to
 1 GiB). Real cross-host throughput, certificate rotation, disk quota management,
 continuous synchronization, consensus and automatic promotion remain unverified

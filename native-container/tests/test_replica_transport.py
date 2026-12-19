@@ -123,6 +123,22 @@ class TransportTests(unittest.TestCase):
                     process.wait()
         with sqlite3.connect(self.db) as db:
             self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
+        inspect_args=[sys.executable,cli,"inspect","--database",str(self.db),"--directory",str(self.directory),
+                      "--tenant","tenant-a","--volume","disk"]
+        before=self.db.read_bytes()
+        verified=subprocess.run(inspect_args,capture_output=True,text=True,timeout=5)
+        self.assertEqual(verified.returncode,0,verified.stderr)
+        self.assertEqual(json.loads(verified.stdout)["status"],"verified")
+        self.assertEqual(self.db.read_bytes(),before)
+        missing=subprocess.run(inspect_args[:-1]+["missing"],capture_output=True,text=True,timeout=5)
+        self.assertNotEqual(missing.returncode,0)
+        self.assertEqual(json.loads(missing.stdout)["status"],"not_present")
+        with sqlite3.connect(self.db) as db:
+            receipt=current(db,"tenant-a","disk")
+        (self.directory/receipt.filename).write_bytes(b"bad")
+        corrupt=subprocess.run(inspect_args,capture_output=True,text=True,timeout=5)
+        self.assertNotEqual(corrupt.returncode,0)
+        self.assertEqual(json.loads(corrupt.stdout)["status"],"corrupt")
         refused=subprocess.run([sys.executable,cli,"receive","--config",str(receiver),"--port","0",
                                "--bind","0.0.0.0"],capture_output=True,text=True,timeout=5)
         self.assertNotEqual(refused.returncode,0)
