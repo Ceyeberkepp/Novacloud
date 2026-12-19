@@ -1,6 +1,8 @@
 """Real loopback TLS, certificate scope, integrity and durable publication."""
 import hashlib
 import io
+import json
+import select
 import pathlib
 import socket
 import sqlite3
@@ -86,6 +88,45 @@ class TransportTests(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             self.assertEqual(current(db,"tenant-a","disk").generation,2)
             self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
+
+    def test_operator_cli_real_transfer(self):
+        self.directory.chmod(0o700)
+        root=pathlib.Path(self.tmp.name)
+        def config(name,extra):
+            file=root/(name+".json")
+            value=dict(ca=str(self.root/"ca.pem"),cert=str(self.root/f"{name}.pem"),key=str(self.root/f"{name}.key"),**extra)
+            file.write_text(json.dumps(value))
+            file.chmod(0o600)
+            return file
+        receiver=config("server",dict(directory=str(self.directory),database=str(self.db),
+                                     peer_scopes={self.fingerprint("peer"):[["tenant-a","disk"]]}))
+        sender=config("peer",dict(server_fingerprint=self.pin))
+        cli=str(pathlib.Path(__file__).resolve().parents[1]/"replica_cli.py")
+        source=root/"source.raw"
+        source.write_bytes(b"real replica bytes")
+        with subprocess.Popen([sys.executable,cli,"receive","--config",str(receiver),"--port","0","--timeout","5"],
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as process:
+            try:
+                self.assertTrue(select.select([process.stdout],[],[],5)[0],"receiver failed to start")
+                readiness=json.loads(process.stdout.readline())
+                result=subprocess.run([sys.executable,cli,"send","--config",str(sender),"--host","127.0.0.1",
+                                       "--port",str(readiness["port"]),"--tenant","tenant-a","--volume","disk",
+                                       "--generation","1","--source",str(source),"--timeout","5"],
+                                      capture_output=True,text=True,timeout=10)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertTrue(json.loads(result.stdout)["ok"])
+                _,err=process.communicate(timeout=10)
+                self.assertEqual(process.returncode,0,err)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+        with sqlite3.connect(self.db) as db:
+            self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
+        refused=subprocess.run([sys.executable,cli,"receive","--config",str(receiver),"--port","0",
+                               "--bind","0.0.0.0"],capture_output=True,text=True,timeout=5)
+        self.assertNotEqual(refused.returncode,0)
+        self.assertEqual(refused.stdout,"")
 
     def test_scope_pin_and_integrity_fail_closed(self):
         data=b"nova"
