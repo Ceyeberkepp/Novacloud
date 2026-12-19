@@ -6,9 +6,12 @@ import os
 import re
 from pathlib import Path
 import socket
+import sqlite3
+from contextlib import closing
 import stat
 import sys
 
+from replica_catalog import current,verify_current
 from replica_transport import client_context,server_context,send_replica,serve_once,TransferError
 
 
@@ -111,6 +114,24 @@ def send(args,config):
     return 0
 
 
+def inspect(args):
+    """Revalidate an existing receipt without changing the catalog."""
+    directory=private_path(args.directory,directory=True)
+    db=private_path(args.database)
+    private_path(db.parent,directory=True)
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as connection:
+        # Keep a consistent SQLite snapshot across metadata and verification.
+        connection.execute("BEGIN")
+        receipt=current(connection,args.tenant,args.volume)
+        verified=receipt is not None and verify_current(connection,directory,args.tenant,args.volume)
+        if receipt is None:
+            print(json.dumps({"status":"not_present"}))
+            return 1
+        print(json.dumps({"status":"verified" if verified else "corrupt",
+                          "generation":receipt.generation,"size":receipt.size,"sha256":receipt.sha256}))
+        return 0 if verified else 1
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="command",required=True)
@@ -129,17 +150,24 @@ def main(argv=None):
             p.add_argument("--volume",required=True)
             p.add_argument("--generation",type=int,required=True)
             p.add_argument("--source",required=True)
+    p=sub.add_parser("inspect",help="verify a stored replica and its receipt")
+    p.add_argument("--database",required=True)
+    p.add_argument("--directory",required=True)
+    p.add_argument("--tenant",required=True)
+    p.add_argument("--volume",required=True)
     args=parser.parse_args(argv)
     try:
         if os.getuid()==0:
             raise ValueError("run as a dedicated non-root operator")
+        if args.command=="inspect":
+            return inspect(args)
         if not 0<=args.port<=65535 or (args.command=="send" and not args.port):
             raise ValueError("invalid port")
         if not 1<=args.max_bytes<=2**30 or not 0<args.timeout<=120:
             raise ValueError("invalid transfer limits")
         config=load_config(args.config)
         return receive(args,config) if args.command=="receive" else send(args,config)
-    except (OSError,ValueError,KeyError,TypeError,TransferError):
+    except (OSError,ValueError,KeyError,TypeError,TransferError,sqlite3.Error):
         print("Replica operation rejected; check operator configuration and local logs.",file=sys.stderr)
         return 1
 
