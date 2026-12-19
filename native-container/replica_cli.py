@@ -12,6 +12,7 @@ import stat
 import sys
 
 from replica_catalog import current,verify_current
+from replica_recovery import recover as recover_replica
 from replica_outbox import initialize_outbox,register,acknowledged,acknowledge
 from replica_transport import client_context,server_context,send_replica,serve_once,TransferError
 
@@ -166,6 +167,19 @@ def inspect(args):
         return 0 if verified else 1
 
 
+def recover(args):
+    directory=private_path(args.directory,directory=True)
+    output=private_path(args.output_directory,directory=True)
+    db=private_path(args.database)
+    private_path(db.parent,directory=True)
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as connection:
+        connection.execute("BEGIN")
+        result=recover_replica(connection,directory,args.tenant,args.volume,args.generation,
+                               args.size,args.sha256,output,args.name)
+    print(json.dumps(result),flush=True)
+    return 0
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="command",required=True)
@@ -195,12 +209,19 @@ def main(argv=None):
     p.add_argument("--directory",required=True)
     p.add_argument("--tenant",required=True)
     p.add_argument("--volume",required=True)
+    p=sub.add_parser("recover",help="recover an exact replica to a new offline image")
+    for option in ("database","directory","tenant","volume","sha256","output-directory","name"):
+        p.add_argument("--"+option,required=True)
+    p.add_argument("--generation",type=int,required=True)
+    p.add_argument("--size",type=int,required=True)
     args=parser.parse_args(argv)
     try:
         if os.getuid()==0:
             raise ValueError("run as a dedicated non-root operator")
         if args.command=="inspect":
             return inspect(args)
+        if args.command=="recover":
+            return recover(args)
         if not 0<=args.port<=65535 or (args.command!="receive" and not args.port):
             raise ValueError("invalid port")
         if not 1<=args.max_bytes<=2**30 or not 0<args.timeout<=120:
