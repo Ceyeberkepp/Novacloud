@@ -100,3 +100,41 @@ This is a bounded lab prototype (16 MiB by default, explicit maximum up to
 1 GiB). Real cross-host throughput, certificate rotation, disk quota management,
 continuous synchronization, consensus and automatic promotion remain unverified
 or unimplemented. Do not use it as a production storage or failover service.
+
+## Repeatable snapshot synchronization (source outbox)
+
+Use a fresh sender state database and an empty receiving volume catalog for
+this automatic generation mode. Do not mix manual generation numbering with
+the same receiver volume. Keep exactly one authoritative source controller
+for the tenant/volume and preserve its state database across restarts.
+The source must be a completely written, immutable snapshot; replace the
+snapshot atomically between invocations, never replicate a live VM disk.
+
+To accept up to three attempts in a lab, run:
+
+```sh
+python3 native-container/replica_cli.py receive --config /home/nova/lab/receiver.json \
+  --port 9444 --attempts 3
+```
+
+On the source, run the following command whenever the approved snapshot changes
+or to retry an interrupted transfer:
+
+```sh
+python3 native-container/replica_cli.py sync --config /home/nova/lab/sender.json \
+  --host 127.0.0.1 --port 9444 --tenant tenant-a --volume disk \
+  --peer node-b --state /home/nova/lab/source-outbox.db --source /home/nova/lab/source.raw
+```
+
+The source creates a durable generation for each changed content digest and
+records exact successful receipts per peer and certificate fingerprint.
+An interrupted attempt leaves the generation pending; running the same
+command retries it without allocating a new version. Unchanged content already
+acknowledged by that peer returns `previously_acknowledged` and does not contact
+the receiver. This is historical receipt state, not current remote health.
+Use `--force` to repeat verification by sending the same generation again, or
+run receiver-side `inspect`. A failed re-verification does not repair corruption.
+
+Each receiver attempt has a bounded timeout, and the receiver exits after the
+configured number of attempts (maximum 100). There is no continuously
+running service or live snapshot scheduler installed by this CLI.
