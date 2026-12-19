@@ -1,0 +1,101 @@
+"""Real loopback TLS, certificate scope, integrity and durable publication."""
+import hashlib
+import io
+import pathlib
+import socket
+import sqlite3
+import ssl
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
+from replica_catalog import current,verify_current
+from replica_transport import server_context,client_context,serve_once,send_replica,TransferError
+
+
+class TransportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.certs=tempfile.TemporaryDirectory()
+        cls.root=pathlib.Path(cls.certs.name)
+        def openssl(*args):
+            subprocess.run(["openssl",*args],cwd=cls.root,check=True,
+                           stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+        openssl("req","-x509","-newkey","rsa:2048","-nodes","-days","1",
+                "-subj","/CN=Nova Test CA","-keyout","ca.key","-out","ca.pem",
+                "-addext","basicConstraints=critical,CA:TRUE")
+        for name in ("server","peer","other"):
+            openssl("req","-new","-newkey","rsa:2048","-nodes","-subj",f"/CN={name}",
+                    "-keyout",f"{name}.key","-out",f"{name}.csr")
+            ext=cls.root/f"{name}.ext"
+            ext.write_text("basicConstraints=CA:FALSE\nextendedKeyUsage="+
+                           ("serverAuth\nsubjectAltName=IP:127.0.0.1\n" if name=="server" else "clientAuth\n"))
+            openssl("x509","-req","-in",f"{name}.csr","-CA","ca.pem","-CAkey","ca.key",
+                    "-CAcreateserial","-days","1","-extfile",ext.name,"-out",f"{name}.pem")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.certs.cleanup()
+
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root=pathlib.Path(self.tmp.name)
+        self.db=root/"catalog.db"
+        self.directory=root/"replicas"
+        self.directory.mkdir()
+        self.server=server_context(str(self.root/"ca.pem"),str(self.root/"server.pem"),str(self.root/"server.key"))
+        self.pin=self.fingerprint("server")
+        self.scopes={self.fingerprint("peer"):{("tenant-a","disk")}}
+
+    def fingerprint(self,name):
+        der=ssl.PEM_cert_to_DER_cert((self.root/f"{name}.pem").read_text())
+        return hashlib.sha256(der).hexdigest()
+
+    def manifest(self,data,generation=1,tenant="tenant-a",sha=None):
+        return dict(version=1,tenant=tenant,volume="disk",generation=generation,size=len(data),
+                    sha256=sha or hashlib.sha256(data).hexdigest())
+
+    def transfer(self,data,manifest,peer="peer",pin=None,success=True):
+        context=client_context(str(self.root/"ca.pem"),str(self.root/f"{peer}.pem"),str(self.root/f"{peer}.key"))
+        with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
+            listener.bind(("127.0.0.1",0))
+            listener.listen(1)
+            job=pool.submit(serve_once,listener,self.server,self.scopes,self.db,self.directory,timeout=5)
+            args=("127.0.0.1",listener.getsockname()[1],context,pin or self.pin,manifest,io.BytesIO(data))
+            if success:
+                response=send_replica(*args,timeout=5)
+                self.assertTrue(response["ok"])
+            else:
+                with self.assertRaises(TransferError):
+                    send_replica(*args,timeout=5)
+            self.assertEqual(job.result(timeout=10),success)
+
+    def test_real_upload_retry_and_stale_rejection(self):
+        data=b"nova"*500
+        self.transfer(data,self.manifest(data))
+        self.transfer(data,self.manifest(data))
+        new=b"next"
+        self.transfer(new,self.manifest(new,2))
+        self.transfer(data,self.manifest(data),success=False)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(current(db,"tenant-a","disk").generation,2)
+            self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
+
+    def test_scope_pin_and_integrity_fail_closed(self):
+        data=b"nova"
+        self.transfer(data,self.manifest(data),peer="other",success=False)
+        self.transfer(data,self.manifest(data,tenant="tenant-b"),success=False)
+        self.transfer(data,self.manifest(data),pin="0"*64,success=False)
+        self.transfer(data,self.manifest(data,sha="0"*64),success=False)
+        self.transfer(data,self.manifest(data))
+        self.transfer(b"evil",self.manifest(data),success=False)
+        with sqlite3.connect(self.db) as db:
+            self.assertIsNone(current(db,"tenant-b","disk"))
+            self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
+
+if __name__=="__main__":
+    unittest.main()
