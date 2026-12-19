@@ -26,12 +26,14 @@ class TransportTests(unittest.TestCase):
                            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
         openssl("req","-x509","-newkey","rsa:2048","-nodes","-days","1",
                 "-subj","/CN=Nova Test CA","-keyout","ca.key","-out","ca.pem",
-                "-addext","basicConstraints=critical,CA:TRUE")
+                "-addext","basicConstraints=critical,CA:TRUE",
+                "-addext","keyUsage=critical,keyCertSign,cRLSign",
+                "-addext","subjectKeyIdentifier=hash")
         for name in ("server","peer","other"):
             openssl("req","-new","-newkey","rsa:2048","-nodes","-subj",f"/CN={name}",
                     "-keyout",f"{name}.key","-out",f"{name}.csr")
             ext=cls.root/f"{name}.ext"
-            ext.write_text("basicConstraints=CA:FALSE\nextendedKeyUsage="+
+            ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\nextendedKeyUsage="+
                            ("serverAuth\nsubjectAltName=IP:127.0.0.1\n" if name=="server" else "clientAuth\n"))
             openssl("x509","-req","-in",f"{name}.csr","-CA","ca.pem","-CAkey","ca.key",
                     "-CAcreateserial","-days","1","-extfile",ext.name,"-out",f"{name}.pem")

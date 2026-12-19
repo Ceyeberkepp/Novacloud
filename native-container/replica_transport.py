@@ -30,6 +30,7 @@ class TransferError(RuntimeError):
 def server_context(ca,cert,key):
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+    ctx.verify_flags |= ssl.VERIFY_X509_STRICT
     ctx.verify_mode=ssl.CERT_REQUIRED
     ctx.load_verify_locations(cafile=ca)
     ctx.load_cert_chain(cert,key)
@@ -39,6 +40,7 @@ def server_context(ca,cert,key):
 def client_context(ca,cert,key):
     ctx=ssl.create_default_context(ssl.Purpose.SERVER_AUTH,cafile=ca)
     ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+    ctx.verify_flags |= ssl.VERIFY_X509_STRICT
     ctx.load_cert_chain(cert,key)
     return ctx
 
