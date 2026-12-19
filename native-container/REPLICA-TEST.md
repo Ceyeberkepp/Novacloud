@@ -138,3 +138,23 @@ run receiver-side `inspect`. A failed re-verification does not repair corruption
 Each receiver attempt has a bounded timeout, and the receiver exits after the
 configured number of attempts (maximum 100). There is no continuously
 running service or live snapshot scheduler installed by this CLI.
+
+## Recover an offline raw image
+
+Use an independent trusted sender receipt for the expected generation, size and
+SHA-256. The current catalog must match that exact receipt. Use a separate
+private operator-owned output directory that already exists.
+
+```sh
+python3 native-container/replica_cli.py recover --database /home/nova/lab/catalog.db \
+  --directory /home/nova/lab/replicas --tenant tenant-a --volume disk \
+  --generation "$EXPECTED_GENERATION" --size "$EXPECTED_SIZE" --sha256 "$EXPECTED_SHA256" \
+  --output-directory /home/nova/lab/recovered --name recovered-disk
+```
+
+Recovery streams and verifies the entire selected replica before publishing
+a new raw image, never overwrites an existing filename, and does not modify
+the catalog. An unavailable generation or corrupt file fails closed. If a
+filesystem sync fails, inspect the output before retrying. This is a selected
+snapshot, not proof of current remote health or fencing. It does not attach
+the recovered disk or promote a workload; coordinate those separately.
