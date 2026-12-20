@@ -220,9 +220,16 @@ def send_replica(host,port,context,server_fingerprint,manifest,source,*,max_byte
                         raise TransferError("source exceeds declared size")
                     _send(peer,block,deadline)
                 receipt=_read_frame(peer,deadline)
-    except (OSError,ValueError) as exc:
+    except (OSError,ValueError,RecursionError) as exc:
         raise TransferError("replica transfer failed") from exc
-    expected={"ok":True,"generation":m["generation"],"size":m["size"],"sha256":m["sha256"]}
-    if receipt!=expected:
+    return _validate_receipt(receipt,m)
+
+
+def _validate_receipt(receipt,manifest):
+    expected={"ok":True,"generation":manifest["generation"],
+              "size":manifest["size"],"sha256":manifest["sha256"]}
+    if (not isinstance(receipt,dict) or receipt!=expected or receipt.get("ok") is not True
+        or type(receipt.get("generation")) is not int or type(receipt.get("size")) is not int):
         raise TransferError("replica rejected or invalid receipt")
     return receipt
+
