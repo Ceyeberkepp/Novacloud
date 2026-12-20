@@ -31,12 +31,12 @@ class TransportTests(unittest.TestCase):
                 "-addext","basicConstraints=critical,CA:TRUE",
                 "-addext","keyUsage=critical,keyCertSign,cRLSign",
                 "-addext","subjectKeyIdentifier=hash")
-        for name in ("server","peer","other"):
+        for name in ("server","server2","peer","other"):
             openssl("req","-new","-newkey","rsa:2048","-nodes","-subj",f"/CN={name}",
                     "-keyout",f"{name}.key","-out",f"{name}.csr")
             ext=cls.root/f"{name}.ext"
             ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\nextendedKeyUsage="+
-                           ("serverAuth\nsubjectAltName=IP:127.0.0.1\n" if name=="server" else "clientAuth\n"))
+                           ("serverAuth\nsubjectAltName=IP:127.0.0.1\n" if name.startswith("server") else "clientAuth\n"))
             openssl("x509","-req","-in",f"{name}.csr","-CA","ca.pem","-CAkey","ca.key",
                     "-CAcreateserial","-days","1","-extfile",ext.name,"-out",f"{name}.pem")
 
@@ -77,6 +77,42 @@ class TransportTests(unittest.TestCase):
                 with self.assertRaises(TransferError):
                     send_replica(*args,timeout=5)
             self.assertEqual(job.result(timeout=10),success)
+
+    def test_fanout_partial_retry_real_tls(self):
+        from replica_fanout import fanout,validate_peers
+        root=pathlib.Path(self.tmp.name)
+        source=root/"snapshot"
+        source.write_bytes(b"fanout bytes")
+        other_dir=root/"other-replicas"
+        other_dir.mkdir()
+        other_db=root/"other.db"
+        other_server=server_context(str(self.root/"ca.pem"),str(self.root/"server2.pem"),
+                                    str(self.root/"server2.key"))
+        context=client_context(str(self.root/"ca.pem"),str(self.root/"peer.pem"),str(self.root/"peer.key"))
+        with sqlite3.connect(root/"outbox.db") as state, socket.socket() as first, socket.socket() as second, ThreadPoolExecutor(2) as pool:
+            first.bind(("127.0.0.1",0))
+            first.listen(1)
+            second.bind(("127.0.0.1",0))
+            peers=[dict(peer="a",host="127.0.0.1",port=first.getsockname()[1],fingerprint=self.pin),
+                   dict(peer="b",host="127.0.0.1",port=second.getsockname()[1],fingerprint=self.fingerprint("server2"))]
+            with self.assertRaises(ValueError):
+                validate_peers([peers[0],dict(peers[1],fingerprint=self.pin)])
+            job=pool.submit(serve_once,first,self.server,self.scopes,self.db,self.directory,timeout=5)
+            one=fanout(state,source,context,peers,"tenant-a","disk",timeout=2)
+            self.assertTrue(job.result(timeout=5))
+            self.assertFalse(one["complete"])
+            self.assertEqual([p["status"] for p in one["peers"]],["acknowledged","transfer_failed"])
+            second.listen(1)
+            job=pool.submit(serve_once,second,other_server,self.scopes,other_db,other_dir,timeout=5)
+            two=fanout(state,source,context,peers,"tenant-a","disk",timeout=2)
+            self.assertTrue(job.result(timeout=5))
+            self.assertTrue(two["complete"])
+            self.assertEqual(one["generation"],two["generation"])
+            self.assertEqual([p["status"] for p in two["peers"]],["previously_acknowledged","acknowledged"])
+            self.assertEqual(two["remote_health"],"unknown")
+            for database,directory in ((self.db,self.directory),(other_db,other_dir)):
+                with sqlite3.connect(database) as receiver:
+                    self.assertTrue(verify_current(receiver,directory,"tenant-a","disk"))
 
     def test_real_upload_retry_and_stale_rejection(self):
         data=b"nova"*500
