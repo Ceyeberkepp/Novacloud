@@ -140,6 +140,37 @@ class TransportTests(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
 
+    def test_fresh_probe_scope_and_corruption(self):
+        from replica_transport import probe_replica
+        data=b"probe snapshot"
+        manifest=self.manifest(data)
+        self.transfer(data,manifest)
+        before=self.db.read_bytes()
+        context=client_context(str(self.root/"ca.pem"),str(self.root/"peer.pem"),str(self.root/"peer.key"))
+        def probe(m,expected,pin=None):
+            with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
+                listener.bind(("127.0.0.1",0))
+                listener.listen(1)
+                job=pool.submit(serve_once,listener,self.server,self.scopes,self.db,self.directory,timeout=5)
+                args=("127.0.0.1",listener.getsockname()[1],context,pin or self.pin,m)
+                if expected is None:
+                    with self.assertRaises(TransferError):
+                        probe_replica(*args,timeout=5)
+                    self.assertFalse(job.result(timeout=6))
+                else:
+                    result=probe_replica(*args,timeout=5)
+                    self.assertEqual(result["status"],expected)
+                    self.assertTrue(job.result(timeout=6))
+        probe(manifest,"verified")
+        probe(dict(manifest,generation=2),"mismatch")
+        probe(dict(manifest,tenant="other"),None)
+        probe(manifest,None,pin="0"*64)
+        with sqlite3.connect(self.db) as db:
+            receipt=current(db,"tenant-a","disk")
+        (self.directory/receipt.filename).write_bytes(b"x"*len(data))
+        probe(manifest,"corrupt")
+        self.assertEqual(self.db.read_bytes(),before)
+
     def test_real_upload_retry_and_stale_rejection(self):
         data=b"nova"*500
         self.transfer(data,self.manifest(data))

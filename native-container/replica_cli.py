@@ -14,7 +14,7 @@ import sys
 from replica_catalog import current,verify_current
 from replica_recovery import recover as recover_replica
 from replica_outbox import initialize_outbox,register,acknowledged,acknowledge
-from replica_transport import client_context,server_context,send_replica,serve_once,TransferError
+from replica_transport import client_context,server_context,send_replica,serve_once,TransferError,probe_replica
 
 
 def private_path(path,directory=False):
@@ -149,6 +149,16 @@ def sync(args,config):
     return 0
 
 
+def probe(args,config):
+    context=client_context(config["ca"],config["cert"],config["key"])
+    manifest=dict(version=1,tenant=args.tenant,volume=args.volume,generation=args.generation,
+                  size=args.size,sha256=args.sha256)
+    result=probe_replica(args.host,args.port,context,config["server_fingerprint"],manifest,
+                         max_bytes=args.max_bytes,timeout=args.timeout)
+    print(json.dumps(result),flush=True)
+    return 0 if result["status"]=="verified" else 1
+
+
 def inspect(args):
     """Revalidate an existing receipt without changing the catalog."""
     directory=private_path(args.directory,directory=True)
@@ -183,7 +193,7 @@ def recover(args):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest="command",required=True)
-    for name in ("receive","send","sync"):
+    for name in ("receive","send","sync","probe"):
         p=sub.add_parser(name)
         p.add_argument("--config",required=True)
         p.add_argument("--max-bytes",type=int,default=16*1024*1024)
@@ -197,13 +207,17 @@ def main(argv=None):
             p.add_argument("--host",required=True)
             p.add_argument("--tenant",required=True)
             p.add_argument("--volume",required=True)
-            if name=="send":
+            if name in ("send","probe"):
                 p.add_argument("--generation",type=int,required=True)
             else:
                 p.add_argument("--state",required=True)
                 p.add_argument("--peer",required=True)
                 p.add_argument("--force",action="store_true")
-            p.add_argument("--source",required=True)
+            if name=="probe":
+                p.add_argument("--size",type=int,required=True)
+                p.add_argument("--sha256",required=True)
+            else:
+                p.add_argument("--source",required=True)
     p=sub.add_parser("inspect",help="verify a stored replica and its receipt")
     p.add_argument("--database",required=True)
     p.add_argument("--directory",required=True)
@@ -229,7 +243,7 @@ def main(argv=None):
         if args.command=="receive" and not 1<=args.attempts<=100:
             raise ValueError("invalid receiver attempt limit")
         config=load_config(args.config)
-        return {"receive":receive,"send":send,"sync":sync}[args.command](args,config)
+        return {"receive":receive,"send":send,"sync":sync,"probe":probe}[args.command](args,config)
     except (OSError,ValueError,KeyError,TypeError,TransferError,sqlite3.Error):
         print("Replica operation rejected; check operator configuration and local logs.",file=sys.stderr)
         return 1
@@ -237,3 +251,4 @@ def main(argv=None):
 
 if __name__=="__main__":
     sys.exit(main())
+
