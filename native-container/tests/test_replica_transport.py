@@ -114,6 +114,32 @@ class TransportTests(unittest.TestCase):
                 with sqlite3.connect(database) as receiver:
                     self.assertTrue(verify_current(receiver,directory,"tenant-a","disk"))
 
+    def test_scheduled_cli_real_tls_and_restart_skip(self):
+        root=pathlib.Path(self.tmp.name)
+        source=root/"snapshot"
+        source.write_bytes(b"scheduled snapshot")
+        config=root/"sender.json"
+        with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
+            listener.bind(("127.0.0.1",0))
+            listener.listen(1)
+            config.write_text(json.dumps(dict(ca=str(self.root/"ca.pem"),cert=str(self.root/"peer.pem"),
+                key=str(self.root/"peer.key"),peers=[dict(peer="a",host="127.0.0.1",
+                port=listener.getsockname()[1],fingerprint=self.pin)])))
+            config.chmod(0o600)
+            cmd=[sys.executable,str(pathlib.Path(__file__).resolve().parents[1]/"replica_schedule.py"),
+                "--config",str(config),"--state",str(root/"outbox.db"),"--source",str(source),
+                "--tenant","tenant-a","--volume","disk","--timeout","2"]
+            job=pool.submit(serve_once,listener,self.server,self.scopes,self.db,self.directory,timeout=5)
+            result=subprocess.run(cmd,capture_output=True,text=True,timeout=8)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertTrue(job.result(timeout=5))
+            self.assertEqual(json.loads(result.stdout)["peers"][0]["status"],"acknowledged")
+        result=subprocess.run(cmd,capture_output=True,text=True,timeout=8)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout)["peers"][0]["status"],"previously_acknowledged")
+        with sqlite3.connect(self.db) as db:
+            self.assertTrue(verify_current(db,self.directory,"tenant-a","disk"))
+
     def test_real_upload_retry_and_stale_rejection(self):
         data=b"nova"*500
         self.transfer(data,self.manifest(data))
@@ -251,3 +277,4 @@ class TransportTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
