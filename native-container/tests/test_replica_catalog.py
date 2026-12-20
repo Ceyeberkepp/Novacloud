@@ -1,5 +1,6 @@
 import hashlib
 import io
+import os
 import pathlib
 import sqlite3
 import sys
@@ -69,6 +70,23 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(current(self.db,"a","vol"),new)
         self.assertTrue(verify_current(self.db,self.data,"a","vol"))
 
+    def test_unsafe_aliases_and_permissions_rejected(self):
+        receipt=self.put(1,b"nova")
+        path=self.data/receipt.filename
+        alias=self.root/"alias"
+        os.link(path,alias)
+        self.assertFalse(verify_current(self.db,self.data,"a","vol"))
+        with self.assertRaises(ValueError):
+            self.put(1,b"nova")
+        alias.unlink()
+        self.assertTrue(verify_current(self.db,self.data,"a","vol"))
+        path.chmod(0o644)
+        self.assertFalse(verify_current(self.db,self.data,"a","vol"))
+        path.chmod(0o600)
+        alias.symlink_to(self.data,target_is_directory=True)
+        self.assertFalse(verify_current(self.db,alias,"a","vol"))
+        self.assertTrue(verify_current(self.db,self.data,"a","vol"))
+
     def test_corruption_and_symlink_rejected(self):
         receipt=self.put(1,b"nova")
         path=self.data/receipt.filename
@@ -84,3 +102,4 @@ class CatalogTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
