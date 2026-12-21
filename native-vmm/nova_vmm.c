@@ -15,7 +15,7 @@ static void video_bda(nova_vm *v){
     v->ram[0x44c]=(uint8_t)page_bytes;v->ram[0x44d]=(uint8_t)(page_bytes>>8);
     v->ram[0x44e]=0;v->ram[0x44f]=0;
     v->ram[0x450]=v->cursor_col;v->ram[0x451]=v->cursor_row;
-    v->ram[0x460]=7;v->ram[0x461]=6;
+    v->ram[0x460]=v->cursor_end;v->ram[0x461]=v->cursor_start;
     v->ram[0x462]=0;
     v->ram[0x463]=0xd4;v->ram[0x464]=3;
     v->ram[0x484]=NOVA_TEXT_ROWS-1;
@@ -84,7 +84,7 @@ bool nova_console_pointer(nova_vm *v,unsigned x,unsigned y,unsigned buttons){
     v->mouse_buttons=(uint8_t)buttons;return true;
 }
 void nova_reset(nova_vm *v) {
-    memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;v->video_mode=3;text_clear(v);palette_reset(v);mouse_reset(v);
+    memset(v,0,sizeof(*v));v->flags=2;v->regs[NOVA_SP]=NOVA_BOOT_ADDRESS;v->video_mode=3;v->cursor_start=6;v->cursor_end=7;text_clear(v);palette_reset(v);mouse_reset(v);
     v->pic_mask=0xffu; // IRQ delivery is explicitly enabled by guest software.
     // BIOS data area mirrors the fixed, guest-visible machine configuration.
     v->ram[0x410]=0x20; // 80-column color display, no floppy or coprocessor
@@ -244,6 +244,7 @@ static enum nova_result video_bios(nova_vm *v){
         uint8_t mode=get8(v,0)&0x7fu;
         if(mode!=3&&mode!=0x13)return NOVA_UNSUPPORTED;
         v->video_mode=mode;palette_reset(v);
+        v->cursor_start=6;v->cursor_end=7;
         v->cursor_row=0;v->cursor_col=0;
         if(!(get8(v,0)&0x80u)){
             if(mode==3)text_clear(v);
@@ -259,6 +260,13 @@ static enum nova_result video_bios(nova_vm *v){
         if(fn==0x0c)v->ram[pos]=get8(v,0);else set8(v,0,v->ram[pos]);
         return NOVA_BUDGET;
     }
+    // Guest BIOS cursor shape (page zero). Bit 5 disables the text cursor.
+    // Keep raw modeled scan-line values; no host console/UI mutation.
+    if(fn==1&&v->video_mode==3){
+        uint8_t start=get8(v,5),end=get8(v,1);
+        if((start&0xc0u)||(end&0xe0u))return NOVA_UNSUPPORTED;
+        v->cursor_start=start;v->cursor_end=end;video_bda(v);return NOVA_BUDGET;
+    }
     // Only page zero is backed by the native display device.
     // Accept an explicit selection of that page, reject all others.
     if(fn==5){
@@ -271,7 +279,7 @@ static enum nova_result video_bios(nova_vm *v){
         v->cursor_row=(uint8_t)row;v->cursor_col=(uint8_t)col;video_bda(v);return NOVA_BUDGET;
     }
     if(fn==3 && get8(v,7)==0){
-        v->regs[NOVA_CX]=0x0607;
+        v->regs[NOVA_CX]=(uint16_t)(((uint16_t)v->cursor_start<<8)|v->cursor_end);
         v->regs[NOVA_DX]=(uint16_t)((v->cursor_row<<8)|v->cursor_col);return NOVA_BUDGET;
     }
     // Scroll or clear a rectangular text window without moving the cursor.
@@ -1314,4 +1322,5 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
     }
     return NOVA_BUDGET;
 }
+
 

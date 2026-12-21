@@ -405,7 +405,21 @@ int main(void){
     assert(nova_run(v,1)==NOVA_BUDGET&&v->cursor_row==4&&v->cursor_col==7&&v->ram[NOVA_TEXT_ADDRESS]==0x41);
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0501;
     assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ip==NOVA_BOOT_ADDRESS&&v->cursor_row==4&&v->cursor_col==7&&v->ram[NOVA_TEXT_ADDRESS]==0x41);
+    // BIOS set/read cursor shape, visibility bit, BDA and VM isolation.
+    const uint8_t cursor_shape[]={0xcd,0x10,0xf4};
+    load(v,cursor_shape,sizeof(cursor_shape));load(other,cursor_shape,sizeof(cursor_shape));
+    v->regs[NOVA_AX]=0x0100;v->regs[NOVA_CX]=0x200f;
+    v->cursor_row=2;v->cursor_col=3;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->ram[0x461]==0x20&&v->ram[0x460]==0x0f);
+    assert(other->ram[0x461]==6&&other->ram[0x460]==7);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0300;v->regs[NOVA_BX]=0;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_CX]==0x200f&&v->regs[NOVA_DX]==0x0203);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0100;v->regs[NOVA_CX]=0xc007;
+    assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ram[0x461]==0x20&&v->ram[0x460]==0x0f);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0003;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->ram[0x461]==6&&v->ram[0x460]==7);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }
+
 

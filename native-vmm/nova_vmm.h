@@ -36,7 +36,7 @@ typedef struct {
     uint32_t clock_base_day_tick;
     uint8_t fault_opcode;
     bool halted;
-    uint8_t cursor_row, cursor_col;
+    uint8_t cursor_row, cursor_col, cursor_start, cursor_end;
     uint8_t video_mode, dac_index, dac_component;
     uint8_t dac_read_index, dac_read_component;
     bool dac_read_mode;
@@ -84,3 +84,4 @@ enum nova_result nova_run(nova_vm *vm, uint64_t budget);
 uint8_t nova_read8(const nova_vm *vm, uint16_t segment, uint16_t offset);
 void nova_write8(nova_vm *vm, uint16_t segment, uint16_t offset, uint8_t value);
 #endif
+
