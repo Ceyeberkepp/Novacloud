@@ -171,6 +171,47 @@ class TransportTests(unittest.TestCase):
         probe(manifest,"corrupt")
         self.assertEqual(self.db.read_bytes(),before)
 
+    def test_cluster_health_fresh_two_receivers(self):
+        from replica_cluster_health import observe
+        from replica_outbox import initialize_outbox,register
+        from replica_catalog import initialize_catalog,publish
+        root=pathlib.Path(self.tmp.name)
+        other_dir=root/"other"
+        other_dir.mkdir()
+        other_db=root/"other.db"
+        data=b"cluster snapshot"
+        m=self.manifest(data)
+        self.transfer(data,m)
+        with sqlite3.connect(other_db) as db:
+            initialize_catalog(db)
+            receipt=publish(db,other_dir,"tenant-a","disk",1,io.BytesIO(data),len(data),m["sha256"])
+        other_context=server_context(str(self.root/"ca.pem"),str(self.root/"server2.pem"),str(self.root/"server2.key"))
+        context=client_context(str(self.root/"ca.pem"),str(self.root/"peer.pem"),str(self.root/"peer.key"))
+        with sqlite3.connect(root/"outbox.db") as state:
+            initialize_outbox(state)
+            register(state,"tenant-a","disk",len(data),m["sha256"])
+            def check():
+                with socket.socket() as a,socket.socket() as b,ThreadPoolExecutor(2) as pool:
+                    for listener in (a,b):
+                        listener.bind(("127.0.0.1",0))
+                        listener.listen(1)
+                    peers=[dict(peer="a",host="127.0.0.1",port=a.getsockname()[1],fingerprint=self.pin),
+                           dict(peer="b",host="127.0.0.1",port=b.getsockname()[1],fingerprint=self.fingerprint("server2"))]
+                    jobs=[pool.submit(serve_once,a,self.server,self.scopes,self.db,self.directory,timeout=5),
+                          pool.submit(serve_once,b,other_context,self.scopes,other_db,other_dir,timeout=5)]
+                    result=observe(state,context,peers,"tenant-a","disk",timeout=2)
+                    self.assertTrue(all(j.result(timeout=6) for j in jobs))
+                    return result
+            healthy=check()
+            self.assertEqual(healthy["status"],"all_verified")
+            self.assertFalse(healthy["promotion_authorized"])
+            (other_dir/receipt.filename).write_bytes(b"x"*len(data))
+            degraded=check()
+            self.assertEqual(degraded["status"],"insufficient_verified")
+            self.assertEqual([p["status"] for p in degraded["peers"]],["verified","corrupt"])
+            self.assertEqual(degraded["verified"],1)
+            self.assertFalse(degraded["promotion_authorized"])
+
     def test_real_upload_retry_and_stale_rejection(self):
         data=b"nova"*500
         self.transfer(data,self.manifest(data))
@@ -308,4 +349,5 @@ class TransportTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
 
