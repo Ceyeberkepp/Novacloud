@@ -104,16 +104,25 @@ def verify_current(db,directory,tenant,volume):
 
 
 def _verify_receipt(directory,receipt):
-    if receipt is None or not _FILE.fullmatch(receipt.filename):
+    if receipt is None or not isinstance(receipt.filename,str) or not _FILE.fullmatch(receipt.filename):
         return False
     try:
-        fd=os.open(os.path.join(directory,receipt.filename),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-        with os.fdopen(fd,"rb") as data:
-            before=os.fstat(data.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_size!=receipt.size:
-                return False
-            valid=verify(data,receipt.size,receipt.sha256)
-            after=os.fstat(data.fileno())
-            return valid and (before.st_size,before.st_mtime_ns,before.st_ctime_ns)==(after.st_size,after.st_mtime_ns,after.st_ctime_ns)
+        d=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            fd=os.open(receipt.filename,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=d)
+            with os.fdopen(fd,"rb") as data:
+                before=os.fstat(data.fileno())
+                if (not stat.S_ISREG(before.st_mode) or before.st_size!=receipt.size or
+                    before.st_nlink!=1 or before.st_uid!=os.getuid() or before.st_mode&0o077):
+                    return False
+                valid=verify(data,receipt.size,receipt.sha256)
+                after=os.fstat(data.fileno())
+                named=os.stat(receipt.filename,dir_fd=d,follow_symlinks=False)
+                def stamp(info):
+                    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,
+                            info.st_ctime_ns,info.st_nlink,info.st_uid,info.st_mode)
+                return valid and stamp(before)==stamp(after)==stamp(named)
+        finally:
+            os.close(d)
     except (OSError,ValueError):
         return False
