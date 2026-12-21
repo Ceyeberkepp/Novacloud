@@ -5,6 +5,8 @@ is enabled implicitly; the operator supplies certificates, peer scopes,
 a private listening socket, catalog database and destination directory.
 """
 from contextlib import closing
+from pathlib import Path
+import secrets
 import hashlib
 import hmac
 import json
@@ -15,7 +17,7 @@ import ssl
 import struct
 import time
 
-from replica_catalog import initialize_catalog,publish
+from replica_catalog import initialize_catalog,publish,current,verify_current
 
 _ID=re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 _HASH=re.compile(r"[0-9a-f]{64}")
@@ -143,6 +145,44 @@ class _Body:
         return chunk
 
 
+def _probe_result(db_path,directory,m):
+    """Read-only, point-in-time observation of an exact immutable replica."""
+    with closing(sqlite3.connect(Path(db_path).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+        db.execute("BEGIN")
+        receipt=current(db,m["tenant"],m["volume"])
+        if receipt is None:
+            return "not_present"
+        if (receipt.generation,receipt.size,receipt.sha256)!=(m["generation"],m["size"],m["sha256"]):
+            return "mismatch"
+        return "verified" if verify_current(db,directory,m["tenant"],m["volume"]) else "corrupt"
+
+
+def probe_replica(host,port,context,server_fingerprint,manifest,*,max_bytes=_DEFAULT_MAX,timeout=15):
+    """Request fresh, scoped verification; never grants ownership/fencing."""
+    _limits(max_bytes,timeout)
+    m=_manifest(manifest,max_bytes)
+    if not context.check_hostname or context.verify_mode!=ssl.CERT_REQUIRED:
+        raise ValueError("verified TLS server name required")
+    if not isinstance(server_fingerprint,str) or not _HASH.fullmatch(server_fingerprint):
+        raise ValueError("invalid server fingerprint")
+    nonce=secrets.token_hex(32)
+    deadline=time.monotonic()+timeout
+    try:
+        with socket.create_connection((host,port),timeout=timeout) as raw:
+            _timeout(raw,deadline)
+            with context.wrap_socket(raw,server_hostname=host) as peer:
+                if not hmac.compare_digest(_fingerprint(peer),server_fingerprint):
+                    raise TransferError("unexpected replica server certificate")
+                _send_frame(peer,{"operation":"probe","manifest":m,"nonce":nonce},deadline)
+                response=_read_frame(peer,deadline)
+    except (OSError,ValueError,RecursionError) as exc:
+        raise TransferError("replica probe failed") from exc
+    if (not isinstance(response,dict) or set(response)!={"nonce","status"} or response["nonce"]!=nonce
+        or response["status"] not in ("verified","not_present","mismatch","corrupt")):
+        raise TransferError("invalid probe response")
+    return {"status":response["status"],"generation":m["generation"],"size":m["size"],"sha256":m["sha256"]}
+
+
 def serve_once(listener,context,peer_scopes,db_path,directory,*,max_bytes=_DEFAULT_MAX,timeout=15):
     """Handle exactly one peer, returning True only after a receipt was sent.
 
@@ -166,7 +206,18 @@ def serve_once(listener,context,peer_scopes,db_path,directory,*,max_bytes=_DEFAU
                     scope=peer_scopes.get(_fingerprint(peer))
                     if scope is None:
                         raise TransferError("unauthorized peer")
-                    m=_manifest(_read_frame(peer,deadline),max_bytes)
+                    frame=_read_frame(peer,deadline)
+                    if isinstance(frame,dict) and frame.get("operation")=="probe":
+                        if (set(frame)!={"operation","manifest","nonce"} or
+                            not isinstance(frame["nonce"],str) or not _HASH.fullmatch(frame["nonce"])):
+                            raise ValueError("invalid probe")
+                        m=_manifest(frame["manifest"],max_bytes)
+                        if (m["tenant"],m["volume"]) not in scope:
+                            raise TransferError("unauthorized volume")
+                        status=_probe_result(db_path,directory,m)
+                        _send_frame(peer,{"nonce":frame["nonce"],"status":status},deadline)
+                        return True
+                    m=_manifest(frame,max_bytes)
                     if (m["tenant"],m["volume"]) not in scope:
                         raise TransferError("unauthorized volume")
                     body=_Body(peer,m["size"],deadline)
