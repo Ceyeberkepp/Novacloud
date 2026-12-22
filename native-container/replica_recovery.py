@@ -23,17 +23,19 @@ def recover(db,replica_directory,tenant,volume,generation,size,sha256,output_dir
     receipt=current(db,tenant,volume)
     if receipt is None or (receipt.generation,receipt.size,receipt.sha256)!=(generation,size,sha256):
         raise ValueError("expected replica generation or checksum not present")
-    if not _NAME.fullmatch(receipt.filename):
+    if not isinstance(receipt.filename,str) or not _NAME.fullmatch(receipt.filename):
         raise ValueError("invalid replica filename")
     directory=os.open(replica_directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         fd=os.open(receipt.filename,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
         with os.fdopen(fd,"rb") as stream:
             info=os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size!=size or info.st_nlink!=1:
+            if (not stat.S_ISREG(info.st_mode) or info.st_size!=size or info.st_nlink!=1
+                or info.st_uid!=os.getuid() or info.st_mode&0o077):
                 raise ValueError("invalid replica file")
             # restore() verifies every byte before publishing a new filename.
             filename=restore(output_directory,name,stream,size,sha256)
     finally:
         os.close(directory)
     return {"status":"recovered","generation":generation,"size":size,"sha256":sha256,"filename":filename}
+

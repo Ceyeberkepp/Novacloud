@@ -59,6 +59,15 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotEqual(subprocess.run(command,capture_output=True,timeout=10).returncode,0)
         self.assertEqual((self.root/"catalog.db").read_bytes(),before)
 
+    def test_recovery_rejects_nonprivate_replica(self):
+        path=self.replicas/self.receipt.filename
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.recover()
+        self.assertEqual(list(self.out.iterdir()),[])
+        path.chmod(0o600)
+        self.assertEqual(self.recover()["status"],"recovered")
+
     def test_mismatch_and_corruption_fail(self):
         for gen,sha in ((3,self.sha),(4,"0"*64)):
             with self.assertRaises(ValueError):
@@ -78,3 +87,4 @@ class RecoveryTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
