@@ -1,0 +1,21 @@
+name: Native console integration
+on:
+  pull_request:
+  push:
+    branches: [nova-cloud-foundation-spec, main]
+permissions:
+  contents: read
+jobs:
+  console:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C native-vmm all
+      - run: python3 native-vmm/test_console.py
+      - run: python3 native-vmm/test_boot_probe.py
+      - run: python3 native-vmm/test_probe_worker.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test server/test-original-probe.cjs

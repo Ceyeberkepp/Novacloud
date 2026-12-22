@@ -1,0 +1,19 @@
+name: Native container tests
+on:
+  pull_request:
+  push:
+    branches: [nova-cloud-foundation-spec, main]
+permissions:
+  contents: read
+jobs:
+  native-container:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify unprivileged user namespaces
+        run: unshare -Ur true
+      - name: Run container isolation smoke suite
+        run: make -C native-container all test
+      - name: Validate supervisor usage parser
+        run: python3 native-container/usage.py
