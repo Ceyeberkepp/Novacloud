@@ -428,9 +428,21 @@ int main(void){
     assert(nova_run(other,1)==NOVA_BUDGET&&other->regs[NOVA_AX]==0&&other->key_count==0);
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0200;
     assert(nova_run(v,1)==NOVA_BUDGET&&(v->regs[NOVA_AX]&255)==0xa5&&v->key_count==1);
+    // Legacy CHS seek validates exact disk range without altering disk or guest buffer.
+    uint8_t seek_image[1024]={0xcd,0x13,0xf4};
+    seek_image[510]=0x55;seek_image[511]=0xaa;seek_image[512]=0x77;
+    assert(nova_load_disk_image(v,seek_image,sizeof(seek_image)));
+    v->regs[NOVA_AX]=0x0c00;v->regs[NOVA_CX]=2;v->regs[NOVA_DX]=0x80;
+    v->ram[0x8000]=0xaa;
+    assert(nova_run(v,1)==NOVA_BUDGET&&!(v->flags&1)&&v->ram[0x8000]==0xaa&&seek_image[512]==0x77);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0c00;v->regs[NOVA_CX]=3;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1)&&(v->regs[NOVA_AX]>>8)==4);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0c00;v->regs[NOVA_CX]=0;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->flags&1));
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }
+
 
 
 

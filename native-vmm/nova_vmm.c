@@ -543,6 +543,15 @@ static enum nova_result bios(nova_vm *v,uint8_t irq) {
         set8(v,0,valid?(uint8_t)count:0);
         disk_status(v,valid?0:4);return NOVA_BUDGET;
     }
+    // Legacy CHS seek: validate the addressed sector on the memory-backed disk.
+    // The virtual disk has no physical head movement or DMA.
+    if(fn==0x0c){
+        unsigned cl=get8(v,1),head=get8(v,6);
+        unsigned cyl=get8(v,5)|((cl&0xc0u)<<2),sector=cl&63u;
+        uint64_t base=((uint64_t)cyl*16u+head)*63u;
+        bool valid=sector>0&&head<16&&base+sector-1u<v->disk_len/512u;
+        disk_status(v,valid?0:4);return NOVA_BUDGET;
+    }
     if(fn==8){
         size_t sectors=v->disk_len/512u;
         if(!sectors){disk_status(v,4);return NOVA_BUDGET;}
@@ -1331,6 +1340,7 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
     }
     return NOVA_BUDGET;
 }
+
 
 
 
