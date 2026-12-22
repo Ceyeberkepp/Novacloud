@@ -418,8 +418,19 @@ int main(void){
     assert(nova_run(v,1)==NOVA_UNSUPPORTED&&v->ram[0x461]==0x20&&v->ram[0x460]==0x0f);
     v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0003;
     assert(nova_run(v,1)==NOVA_BUDGET&&v->ram[0x461]==6&&v->ram[0x460]==7);
+    // Extended keyboard status reads guest modifiers without consuming a key.
+    const uint8_t extended_shift[]={0xcd,0x16,0xf4};
+    load(v,extended_shift,sizeof(extended_shift));load(other,extended_shift,sizeof(extended_shift));
+    v->regs[NOVA_AX]=0x1200;v->ram[0x417]=0xa5;v->ram[0x418]=0xf7;v->ram[0x496]=0x0c;
+    assert(nova_console_key(v,0x1e61));uint16_t old_flags=v->flags;
+    assert(nova_run(v,1)==NOVA_BUDGET&&v->regs[NOVA_AX]==0xffa5&&v->key_count==1&&v->flags==old_flags);
+    other->regs[NOVA_AX]=0x1200;
+    assert(nova_run(other,1)==NOVA_BUDGET&&other->regs[NOVA_AX]==0&&other->key_count==0);
+    v->ip=NOVA_BOOT_ADDRESS;v->regs[NOVA_AX]=0x0200;
+    assert(nova_run(v,1)==NOVA_BUDGET&&(v->regs[NOVA_AX]&255)==0xa5&&v->key_count==1);
     free(other);free(v);puts("PASS: boot sector, CPU arithmetic/flags, branching, stack, bounded execution, blocked I/O, memory wrap, VM isolation, ModR/M, segment overrides, string operations, two-stage disk boot, CHS/EDD reads and writes, dirty sectors, rejected disk ranges, BIOS teletype, virtual text/graphics screens, DAC palette, mouse state and resumable keyboard input.");
     return 0;
 }
+
 
 
