@@ -402,6 +402,15 @@ static enum nova_result keyboard_bios(nova_vm *v){
     }
     // INT 16h AH=02h: read guest BIOS keyboard modifier flags.
     if(fn==2){set8(v,0,v->ram[0x417]);return NOVA_BUDGET;}
+    // Extended BIOS keyboard shift status, taken solely from guest BDA.
+    // AH: left Ctrl/Alt, right Ctrl/Alt, lock keys held, SysRq held.
+    // The host key queue does not synthesize modifier state.
+    if(fn==0x12){
+        uint8_t held=v->ram[0x418], enhanced=v->ram[0x496];
+        set8(v,0,v->ram[0x417]);
+        set8(v,4,(uint8_t)((held&0x73u)|(enhanced&0x0cu)|((held&4u)<<5)));
+        return NOVA_BUDGET;
+    }
     if(fn==1||fn==0x11){
         if(!v->key_count)v->flags|=ZF;
         else {v->flags&=(uint16_t)~ZF;v->regs[NOVA_AX]=v->keys[v->key_head];}
@@ -1322,5 +1331,6 @@ enum nova_result nova_run(nova_vm *v,uint64_t budget) {
     }
     return NOVA_BUDGET;
 }
+
 
 
