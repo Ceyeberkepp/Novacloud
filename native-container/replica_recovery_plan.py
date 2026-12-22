@@ -10,7 +10,8 @@ from replica_cli import load_config,private_path
 from replica_cluster_health import observe
 from replica_outbox import _id
 from replica_transport import client_context
-from placement import Capacity,choose_node
+from placement import choose_node
+from controller_store import node_capacity
 
 
 def recommend(db,tenant,workload,observation):
@@ -23,13 +24,8 @@ def recommend(db,tenant,workload,observation):
         if row is None or row[4] in ("deleting","deleted"):
             raise ValueError("unknown or deleting workload")
         source,cpu,memory,storage,state,generation=row
-        nodes=db.execute("""SELECT n.id,n.cpu-COALESCE(SUM(w.cpu),0),
-                            n.memory-COALESCE(SUM(w.memory),0),n.storage-COALESCE(SUM(w.storage),0),n.enabled
-                            FROM controller_nodes n LEFT JOIN controller_workloads w
-                            ON w.node=n.id AND w.state!='deleted' GROUP BY n.id""").fetchall()
         verified={r["peer"] for r in observation["peers"] if r["status"]=="verified"}
-        candidates=[Capacity(n[0],max(0,n[1]),max(0,n[2]),max(0,n[3]),bool(n[4]))
-                    for n in nodes if n[0]!=source and n[0] in verified]
+        candidates=[n for n in node_capacity(db) if n.node!=source and n.node in verified]
         valid=(observation.get("source_still_current") is True and
                observation.get("manifest",{}).get("tenant")==tenant)
         target=choose_node(candidates,cpu,memory,storage) if valid else None
@@ -75,3 +71,4 @@ def main(argv=None):
 
 if __name__=="__main__":
     sys.exit(main())
+

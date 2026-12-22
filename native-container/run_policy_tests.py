@@ -28,11 +28,12 @@ def main():
     print("Executed:",found,"Failed:",failures)
     if failures or found != len(MODULES):
         return 1
-    for name in ("test_controller_integration.py","test_storage_ha_integration.py","test_controller_store.py","test_probe_jobs.py","test_replica_catalog.py","test_replica_transport.py","test_replica_outbox.py","test_replica_recovery.py","test_replica_status.py","test_replica_audit.py","test_replica_schedule.py"):
+    for name in ("test_controller_integration.py","test_storage_ha_integration.py","test_controller_store.py","test_probe_jobs.py","test_replica_catalog.py","test_replica_transport.py","test_replica_outbox.py","test_replica_recovery.py","test_replica_status.py","test_replica_audit.py","test_replica_schedule.py","test_recovery_capacity.py"):
         if not (root/"tests"/name).is_file():
             print("MISSING INTEGRATION TEST:",name)
             return 1
     return subprocess.run([sys.executable,"-m","unittest","discover","-s",str(root/"tests"),"-v"],cwd=root,timeout=60,check=False).returncode
 
 if __name__=="__main__": sys.exit(main())
+
 
