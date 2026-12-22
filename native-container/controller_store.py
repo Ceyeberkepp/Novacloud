@@ -36,6 +36,17 @@ def initialize(db):
       state TEXT NOT NULL, generation INTEGER NOT NULL CHECK(generation>=0),
       PRIMARY KEY(tenant,id)
     );
+    CREATE TABLE IF NOT EXISTS controller_recovery_holds(
+      tenant TEXT NOT NULL, workload TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE, generation INTEGER NOT NULL CHECK(generation>=0),
+      source TEXT NOT NULL REFERENCES controller_nodes(id),
+      target TEXT NOT NULL REFERENCES controller_nodes(id),
+      cpu INTEGER NOT NULL CHECK(cpu>0), memory INTEGER NOT NULL CHECK(memory>0),
+      storage INTEGER NOT NULL CHECK(storage>0),
+      PRIMARY KEY(tenant,workload),
+      FOREIGN KEY(tenant,workload) REFERENCES controller_workloads(tenant,id),
+      CHECK(source<>target)
+    );
     """)
     db.execute("CREATE INDEX IF NOT EXISTS controller_workloads_node ON controller_workloads(node,state)")
 
@@ -59,6 +70,19 @@ def _id(value):
 def _require(tenant, resource_tenant, roles, action):
     if not authorized(tenant,resource_tenant,roles,action):
         raise PermissionError("tenant operation denied")
+
+
+def node_capacity(db):
+    """Unallocated local capacity, including offline recovery holds."""
+    rows=db.execute("""WITH allocated AS (
+      SELECT node,cpu,memory,storage FROM controller_workloads WHERE state!='deleted'
+      UNION ALL
+      SELECT target,cpu,memory,storage FROM controller_recovery_holds
+    )
+    SELECT n.id,n.cpu-COALESCE(SUM(a.cpu),0),n.memory-COALESCE(SUM(a.memory),0),
+           n.storage-COALESCE(SUM(a.storage),0),n.enabled
+    FROM controller_nodes n LEFT JOIN allocated a ON a.node=n.id GROUP BY n.id""").fetchall()
+    return [Capacity(r[0],max(0,r[1]),max(0,r[2]),max(0,r[3]),bool(r[4])) for r in rows]
 
 
 def create_workload(db, tenant, roles, workload_id, request):
@@ -85,11 +109,7 @@ def create_workload(db, tenant, roles, workload_id, request):
           FROM controller_workloads WHERE tenant=? AND state!='deleted'""",(tenant,)).fetchone()
         if admit(Resources(*limit),Resources(*used),request):
             raise ValueError("tenant quota exceeded")
-        rows=db.execute("""SELECT n.id,n.cpu-COALESCE(SUM(w.cpu),0),
-          n.memory-COALESCE(SUM(w.memory),0),n.storage-COALESCE(SUM(w.storage),0),n.enabled
-          FROM controller_nodes n LEFT JOIN controller_workloads w
-          ON w.node=n.id AND w.state!='deleted' GROUP BY n.id""").fetchall()
-        candidates=[Capacity(r[0],max(0,r[1]),max(0,r[2]),max(0,r[3]),bool(r[4])) for r in rows]
+        candidates=node_capacity(db)
         node=choose_node(candidates,*request.values()[:3])
         if node is None:
             raise ValueError("insufficient node capacity")
@@ -128,3 +148,4 @@ def acknowledge_runtime(db,tenant,workload_id,expected_generation,event):
     if event not in ("ready","failed","exited","deleted"):
         raise ValueError("invalid runtime acknowledgment")
     return _transition(db,tenant,workload_id,expected_generation,event)
+
