@@ -1,12 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Network,
-  Globe,
   Shield,
-  Layers,
-  Server,
-  Database,
-  HardDrive,
   CheckCircle2,
   AlertTriangle,
   ArrowRight,
@@ -17,9 +12,8 @@ import {
   Plus,
   Radio,
   Share2,
-  Check,
 } from 'lucide-react';
-import { NetworkTopologyNode, VlanNetworkMapping } from '../../types';
+import { VlanNetworkMapping } from '../../types';
 import { api } from '../../services/api';
 
 interface NetworkingViewProps {
@@ -61,11 +55,9 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
     setActiveTab(tab);
     onTabChange?.(tab);
   };
-  const [selectedNode, setSelectedNode] = useState<NetworkTopologyNode | null>(null);
   const [isCreateVpcOpen, setIsCreateVpcOpen] = useState(false);
   const [newVpcName, setNewVpcName] = useState('');
   const [newVpcCidr, setNewVpcCidr] = useState('10.20.0.0/16');
-  const [activeInspectorModal, setActiveInspectorModal] = useState<'routing' | 'security' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Tenant VLAN Matrix state
@@ -125,29 +117,6 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
     setIsCreateVpcOpen(false);
     showToast(`VPC ${newVpcName} (${newVpcCidr}) created and registered with Anycast routing.`);
     setNewVpcName('');
-  };
-
-  const getNodeIcon = (type: string) => {
-    switch (type) {
-      case 'internet':
-        return <Globe className="w-5 h-5 text-cyan-500" />;
-      case 'firewall':
-        return <Shield className="w-5 h-5 text-red-500" />;
-      case 'loadbalancer':
-        return <Radio className="w-5 h-5 text-purple-500" />;
-      case 'vpc':
-        return <Network className="w-5 h-5 text-blue-500" />;
-      case 'subnet':
-        return <Layers className="w-5 h-5 text-indigo-500" />;
-      case 'vm':
-        return <Server className="w-5 h-5 text-emerald-500" />;
-      case 'database':
-        return <Database className="w-5 h-5 text-amber-500" />;
-      case 'storage':
-        return <HardDrive className="w-5 h-5 text-cyan-500" />;
-      default:
-        return <Network className="w-5 h-5 text-slate-400" />;
-    }
   };
 
   return (
@@ -231,427 +200,36 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
       {/* TOPOLOGY VISUALIZER VIEW */}
       {activeTab === 'topology' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Main Visualizer Diagram Stage */}
           <div
-            className={`lg:col-span-2 p-5 rounded-xl border relative min-h-[520px] flex flex-col justify-between transition-colors ${
+            className={`lg:col-span-2 p-5 rounded-xl border relative min-h-[520px] flex flex-col transition-colors ${
               isLight ? 'bg-slate-50 border-slate-200 shadow-xs' : 'bg-slate-950 border-slate-800'
             }`}
           >
-            {/* Legend & Instructions */}
-            <div
-              className={`flex items-center justify-between pb-3 border-b mb-4 ${
-                isLight ? 'border-slate-200' : 'border-slate-800/60'
-              }`}
-            >
-              <div className={`flex items-center gap-2 text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                <span className={`font-mono font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                  VPC TOPOLOGY MAP
-                </span>
-                <span className={isLight ? 'text-slate-300' : 'text-slate-600'}>|</span>
-                <span>Click any node to inspect live interfaces & latency</span>
-              </div>
-              <div className="flex items-center gap-3 text-[11px] font-mono">
-                <span className="flex items-center gap-1 text-emerald-600">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500"></span> Ingress OK
-                </span>
-                <span className="flex items-center gap-1 text-cyan-600">
-                  <span className="w-2 h-2 rounded-full bg-cyan-500"></span> East-West Mesh
-                </span>
-              </div>
+            <div className={`flex items-center gap-2 pb-3 border-b mb-4 text-xs ${
+              isLight ? 'border-slate-200 text-slate-900' : 'border-slate-800/60 text-white'
+            }`}>
+              <span className="font-mono font-bold">VPC TOPOLOGY MAP</span>
             </div>
-
-            {/* Visual Hierarchy Diagram */}
-            <div className="space-y-6 py-2">
-              {/* Level 1: Internet */}
-              <div className="flex justify-center">
-                {(() => {
-                  const node = TOPOLOGY_NODES.find((n) => n.id === 'node-internet')!;
-                  const isSelected = selectedNode?.id === node.id;
-                  return (
-                    <div
-                      onClick={() => setSelectedNode(node)}
-                      className={`px-4 py-2.5 rounded-lg border flex items-center gap-3 cursor-pointer transition-all shadow-sm ${
-                        isSelected
-                          ? isLight
-                            ? 'bg-cyan-50 border-cyan-500 ring-2 ring-cyan-500/30'
-                            : 'bg-cyan-500/20 border-cyan-400 ring-2 ring-cyan-400/30'
-                          : isLight
-                          ? 'bg-white border-slate-200 hover:border-cyan-500'
-                          : 'bg-slate-900 border-slate-700 hover:border-cyan-500'
-                      }`}
-                    >
-                      {getNodeIcon(node.type)}
-                      <div>
-                        <div className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                          {node.label}
-                        </div>
-                        <div className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          BGP Anycast Edge
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Vertical Connector */}
-              <div className="flex justify-center -my-3">
-                <div className="w-0.5 h-6 bg-gradient-to-b from-cyan-500 to-red-500"></div>
-              </div>
-
-              {/* Level 2: Firewall */}
-              <div className="flex justify-center">
-                {(() => {
-                  const node = TOPOLOGY_NODES.find((n) => n.id === 'node-firewall')!;
-                  const isSelected = selectedNode?.id === node.id;
-                  return (
-                    <div
-                      onClick={() => setSelectedNode(node)}
-                      className={`px-4 py-2.5 rounded-lg border flex items-center gap-3 cursor-pointer transition-all shadow-sm ${
-                        isSelected
-                          ? isLight
-                            ? 'bg-red-50 border-red-400 ring-2 ring-red-400/30'
-                            : 'bg-red-500/20 border-red-400 ring-2 ring-red-400/30'
-                          : isLight
-                          ? 'bg-white border-slate-200 hover:border-red-400'
-                          : 'bg-slate-900 border-slate-700 hover:border-red-400'
-                      }`}
-                    >
-                      {getNodeIcon(node.type)}
-                      <div>
-                        <div className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                          {node.label}
-                        </div>
-                        <div className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          WAF L3/L4/L7 Active
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Vertical Connector */}
-              <div className="flex justify-center -my-3">
-                <div className="w-0.5 h-6 bg-gradient-to-b from-red-500 to-purple-500"></div>
-              </div>
-
-              {/* Level 3: Load Balancer */}
-              <div className="flex justify-center">
-                {(() => {
-                  const node = TOPOLOGY_NODES.find((n) => n.id === 'node-alb')!;
-                  const isSelected = selectedNode?.id === node.id;
-                  return (
-                    <div
-                      onClick={() => setSelectedNode(node)}
-                      className={`px-4 py-2.5 rounded-lg border flex items-center gap-3 cursor-pointer transition-all shadow-sm ${
-                        isSelected
-                          ? isLight
-                            ? 'bg-purple-50 border-purple-400 ring-2 ring-purple-400/30'
-                            : 'bg-purple-500/20 border-purple-400 ring-2 ring-purple-400/30'
-                          : isLight
-                          ? 'bg-white border-slate-200 hover:border-purple-400'
-                          : 'bg-slate-900 border-slate-700 hover:border-purple-400'
-                      }`}
-                    >
-                      {getNodeIcon(node.type)}
-                      <div>
-                        <div className={`text-xs font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                          {node.label}
-                        </div>
-                        <div className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                          IP: 54.210.88.100
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Vertical Connector into VPC */}
-              <div className="flex justify-center -my-3">
-                <div className="w-0.5 h-6 bg-gradient-to-b from-purple-500 to-blue-500"></div>
-              </div>
-
-              {/* Level 4: Virtual Network (VPC Boundary) */}
-              <div
-                className={`p-4 rounded-xl border-2 border-dashed space-y-4 transition-colors ${
-                  isLight
-                    ? 'border-blue-300 bg-blue-50/40'
-                    : 'border-blue-500/50 bg-blue-950/10'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Network className="w-4 h-4 text-blue-500" />
-                    <span className={`text-xs font-bold font-mono ${isLight ? 'text-blue-900' : 'text-blue-300'}`}>
-                      vpc-atl-prod-01 (10.15.0.0/16)
-                    </span>
-                  </div>
-                  <span className={`text-[10px] font-mono ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                    US East — Atlanta
-                  </span>
-                </div>
-
-                {/* Subnets Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {/* Public Subnet */}
-                  <div
-                    className={`p-3 rounded-lg border space-y-2 transition-colors ${
-                      isLight ? 'bg-white border-slate-200' : 'bg-slate-900/90 border-slate-800'
-                    }`}
-                  >
-                    <div className="text-[11px] font-bold text-cyan-600 font-mono flex items-center justify-between">
-                      <span>subnet-pub-01</span>
-                      <span className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-slate-500'}`}>
-                        10.15.1.0/24
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={() =>
-                        setSelectedNode(TOPOLOGY_NODES.find((n) => n.id === 'node-vm-bastion')!)
-                      }
-                      className={`p-2 rounded border cursor-pointer flex items-center gap-2 transition-all ${
-                        selectedNode?.id === 'node-vm-bastion'
-                          ? isLight
-                            ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500/30'
-                            : 'bg-emerald-500/20 border-emerald-400'
-                          : isLight
-                          ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <Server className="w-3.5 h-3.5 text-emerald-500" />
-                      <div className={`text-[11px] font-mono truncate ${isLight ? 'text-slate-800' : 'text-white'}`}>
-                        nova-bastion-01
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Private App Subnet */}
-                  <div
-                    className={`p-3 rounded-lg border space-y-2 transition-colors ${
-                      isLight ? 'bg-white border-slate-200' : 'bg-slate-900/90 border-slate-800'
-                    }`}
-                  >
-                    <div className="text-[11px] font-bold text-indigo-600 font-mono flex items-center justify-between">
-                      <span>subnet-priv-01</span>
-                      <span className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-slate-500'}`}>
-                        10.15.2.0/24
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={() =>
-                        setSelectedNode(TOPOLOGY_NODES.find((n) => n.id === 'node-vm-web01')!)
-                      }
-                      className={`p-2 rounded border cursor-pointer flex items-center gap-2 transition-all ${
-                        selectedNode?.id === 'node-vm-web01'
-                          ? isLight
-                            ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500/30'
-                            : 'bg-emerald-500/20 border-emerald-400'
-                          : isLight
-                          ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <Server className="w-3.5 h-3.5 text-emerald-500" />
-                      <div className={`text-[11px] font-mono truncate ${isLight ? 'text-slate-800' : 'text-white'}`}>
-                        nova-web-01 (10.15.2.141)
-                      </div>
-                    </div>
-
-                    <div
-                      onClick={() =>
-                        setSelectedNode(TOPOLOGY_NODES.find((n) => n.id === 'node-vm-app01')!)
-                      }
-                      className={`p-2 rounded border cursor-pointer flex items-center gap-2 transition-all ${
-                        selectedNode?.id === 'node-vm-app01'
-                          ? isLight
-                            ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500/30'
-                            : 'bg-emerald-500/20 border-emerald-400'
-                          : isLight
-                          ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <Server className="w-3.5 h-3.5 text-emerald-500" />
-                      <div className={`text-[11px] font-mono truncate ${isLight ? 'text-slate-800' : 'text-white'}`}>
-                        nova-app-01 (10.15.2.142)
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Database Subnet */}
-                  <div
-                    className={`p-3 rounded-lg border space-y-2 transition-colors ${
-                      isLight ? 'bg-white border-slate-200' : 'bg-slate-900/90 border-slate-800'
-                    }`}
-                  >
-                    <div className="text-[11px] font-bold text-amber-600 font-mono flex items-center justify-between">
-                      <span>subnet-db-01</span>
-                      <span className={`text-[10px] ${isLight ? 'text-slate-500' : 'text-slate-500'}`}>
-                        10.15.3.0/24
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={() =>
-                        setSelectedNode(TOPOLOGY_NODES.find((n) => n.id === 'node-db-pg')!)
-                      }
-                      className={`p-2 rounded border cursor-pointer flex items-center gap-2 transition-all ${
-                        selectedNode?.id === 'node-db-pg'
-                          ? isLight
-                            ? 'bg-amber-50 border-amber-500 ring-1 ring-amber-500/30'
-                            : 'bg-amber-500/20 border-amber-400'
-                          : isLight
-                          ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <Database className="w-3.5 h-3.5 text-amber-500" />
-                      <div className={`text-[11px] font-mono truncate ${isLight ? 'text-slate-800' : 'text-white'}`}>
-                        cyverax-db01 (PG16)
-                      </div>
-                    </div>
-
-                    <div
-                      onClick={() =>
-                        setSelectedNode(TOPOLOGY_NODES.find((n) => n.id === 'node-storage')!)
-                      }
-                      className={`p-2 rounded border cursor-pointer flex items-center gap-2 transition-all ${
-                        selectedNode?.id === 'node-storage'
-                          ? isLight
-                            ? 'bg-cyan-50 border-cyan-500 ring-1 ring-cyan-500/30'
-                            : 'bg-cyan-500/20 border-cyan-400'
-                          : isLight
-                          ? 'bg-slate-50 border-slate-200 hover:border-slate-300'
-                          : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                      }`}
-                    >
-                      <HardDrive className="w-3.5 h-3.5 text-cyan-500" />
-                      <div className={`text-[11px] font-mono truncate ${isLight ? 'text-slate-800' : 'text-white'}`}>
-                        cyverax-blob-prod
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center" role="status">
+              <Network className="w-6 h-6 text-cyan-500" />
+              <h2 className={`text-sm font-semibold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+                Live topology unavailable
+              </h2>
+              <p className={`max-w-md text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                This build does not have a verified network topology source. No nodes,
+                links, health, or traffic metrics are shown until authoritative data is available.
+              </p>
             </div>
           </div>
-
-          {/* Side Drawer: Node Inspector */}
-          <div
-            className={`p-5 rounded-xl border flex flex-col justify-between transition-colors ${
-              isLight ? 'bg-white border-slate-200 shadow-xs' : 'bg-slate-900/90 border-slate-800'
-            }`}
-          >
-            {selectedNode ? (
-              <div className="space-y-4">
-                <div
-                  className={`flex items-center justify-between pb-3 border-b ${
-                    isLight ? 'border-slate-100' : 'border-slate-800'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    {getNodeIcon(selectedNode.type)}
-                    <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                      {selectedNode.label}
-                    </h3>
-                  </div>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 font-semibold">
-                    {selectedNode.status}
-                  </span>
-                </div>
-
-                <div className="space-y-3 text-xs">
-                  <div>
-                    <label className={`block text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      Type
-                    </label>
-                    <span className="font-mono text-cyan-600 uppercase font-semibold">
-                      {selectedNode.type}
-                    </span>
-                  </div>
-
-                  {selectedNode.ip && (
-                    <div>
-                      <label className={`block text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                        IPv4 Endpoint
-                      </label>
-                      <span className={`font-mono ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                        {selectedNode.ip}
-                      </span>
-                    </div>
-                  )}
-
-                  {selectedNode.cidr && (
-                    <div>
-                      <label className={`block text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                        CIDR Block
-                      </label>
-                      <span className={`font-mono ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                        {selectedNode.cidr}
-                      </span>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className={`block text-[11px] ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      Operational Details
-                    </label>
-                    <p className={`mt-0.5 leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                      {selectedNode.details}
-                    </p>
-                  </div>
-
-                  <div className={`pt-2 border-t ${isLight ? 'border-slate-100' : 'border-slate-800'}`}>
-                    <label className={`block text-[11px] mb-1.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                      Target Connections
-                    </label>
-                    <div className="space-y-1">
-                      {selectedNode.connections.map((connId) => (
-                        <div
-                          key={connId}
-                          className={`px-2.5 py-1 rounded font-mono text-[11px] flex items-center justify-between border ${
-                            isLight
-                              ? 'bg-slate-50 border-slate-200 text-cyan-700'
-                              : 'bg-slate-950 border-slate-800 text-cyan-300'
-                          }`}
-                        >
-                          <span>{connId}</span>
-                          <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                <div className={`pt-4 border-t flex items-center gap-2 ${isLight ? 'border-slate-100' : 'border-slate-800'}`}>
-                  <button
-                    onClick={() => setActiveInspectorModal('routing')}
-                    className={`flex-1 py-1.5 text-xs font-semibold rounded border cursor-pointer transition-colors ${
-                      isLight
-                        ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
-                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                    }`}
-                  >
-                    Inspect Routing Table
-                  </button>
-                  <button
-                    onClick={() => setActiveInspectorModal('security')}
-                    className="flex-1 py-1.5 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-700 font-semibold text-xs rounded border border-cyan-400/50 cursor-pointer transition-colors"
-                  >
-                    Security Policy
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="text-center py-16 text-slate-400 text-xs">
-                Select any network node on the left topology canvas to view traffic metrics and configuration.
-              </div>
-            )}
+          <div className={`p-5 rounded-xl border transition-colors ${
+            isLight ? 'bg-white border-slate-200 shadow-xs' : 'bg-slate-900/90 border-slate-800'
+          }`}>
+            <h2 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
+              Node Inspector
+            </h2>
+            <p className={`mt-3 text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+              No verified node is available to inspect.
+            </p>
           </div>
         </div>
       )}
@@ -1066,124 +644,6 @@ export const NetworkingView: React.FC<NetworkingViewProps> = ({
         </div>
       )}
 
-      {/* Inspector Routing Table / Security Policy Dialog */}
-      {activeInspectorModal && selectedNode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div
-            className={`w-full max-w-lg rounded-xl border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 ${
-              isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-800'
-            }`}
-          >
-            <div
-              className={`px-5 py-3.5 border-b flex items-center justify-between ${
-                isLight ? 'border-slate-100 bg-slate-50' : 'border-slate-800 bg-slate-950/60'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {activeInspectorModal === 'routing' ? (
-                  <Network className="w-4 h-4 text-cyan-500" />
-                ) : (
-                  <Shield className="w-4 h-4 text-red-500" />
-                )}
-                <h3 className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-white'}`}>
-                  {activeInspectorModal === 'routing'
-                    ? `Routing Table: ${selectedNode.label}`
-                    : `Security & Firewall Policy: ${selectedNode.label}`}
-                </h3>
-              </div>
-              <button
-                onClick={() => setActiveInspectorModal(null)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-3">
-              {activeInspectorModal === 'routing' ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs font-mono">
-                    <thead
-                      className={`border-b ${
-                        isLight ? 'border-slate-200 text-slate-600 bg-slate-50' : 'border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      <tr>
-                        <th className="py-2 px-3">Destination</th>
-                        <th className="py-2 px-3">Next Hop / Gateway</th>
-                        <th className="py-2 px-3">Interface</th>
-                        <th className="py-2 px-3">Metric</th>
-                      </tr>
-                    </thead>
-                    <tbody className={`divide-y ${isLight ? 'divide-slate-200 text-slate-800' : 'divide-slate-800 text-slate-200'}`}>
-                      <tr>
-                        <td className="py-2.5 px-3 text-cyan-600">0.0.0.0/0</td>
-                        <td className="py-2.5 px-3">igw-0912 (Internet GW)</td>
-                        <td className="py-2.5 px-3">eth0</td>
-                        <td className="py-2.5 px-3">100</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 px-3 text-cyan-600">10.15.0.0/16</td>
-                        <td className="py-2.5 px-3">local</td>
-                        <td className="py-2.5 px-3">eth0</td>
-                        <td className="py-2.5 px-3">10</td>
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 px-3 text-cyan-600">10.15.2.0/24</td>
-                        <td className="py-2.5 px-3">subnet-priv-01</td>
-                        <td className="py-2.5 px-3">eth1</td>
-                        <td className="py-2.5 px-3">20</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div
-                    className={`p-3 rounded border text-xs ${
-                      isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-slate-950 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1.5 text-emerald-600 mb-1">
-                      <Check className="w-3.5 h-3.5" /> Ingress Policy: Allow HTTPS (443), HTTP (80)
-                    </div>
-                    <p className="text-[11px] text-slate-500 font-mono">Sources: Anycast Edge CIDR (0.0.0.0/0)</p>
-                  </div>
-                  <div
-                    className={`p-3 rounded border text-xs ${
-                      isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-slate-950 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1.5 text-emerald-600 mb-1">
-                      <Check className="w-3.5 h-3.5" /> Egress Policy: Allow Internal VPC (10.15.0.0/16)
-                    </div>
-                    <p className="text-[11px] text-slate-500 font-mono">Targets: Web workers, Postgres Pooler (5432)</p>
-                  </div>
-                  <div
-                    className={`p-3 rounded border text-xs ${
-                      isLight ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-slate-950 border-slate-800 text-slate-300'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1.5 text-amber-600 mb-1">
-                      <Shield className="w-3.5 h-3.5" /> WAF Rule: OWASP Core Rule Set v3.3
-                    </div>
-                    <p className="text-[11px] text-slate-500 font-mono">Action: Block SQLi, XSS, Path Traversal</p>
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-3 flex justify-end">
-                <button
-                  onClick={() => setActiveInspectorModal(null)}
-                  className="px-4 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs rounded transition-colors cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
