@@ -1,5 +1,7 @@
 # Cyverax Nova
 
+<img src="docs/branding/novacloud.svg" alt="NovaCloud" width="218">
+
 > **Proprietary software — active development.** Cyverax Nova is not open source. Development/evaluation access does not grant production-use rights. A valid Cyverax Nova license is required for authorized production, commercial, or continued licensed use. See [LICENSE](LICENSE).
 
 Cyverax Nova is a self-hosted cloud-console application. A fresh installation starts with an empty PostgreSQL-backed inventory; it does not load demonstration infrastructure.

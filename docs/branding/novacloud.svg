@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 88" role="img" aria-label="NovaCloud">
+  <title>NovaCloud</title>
+  <defs>
+    <linearGradient id="cloud" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop stop-color="#7be6ff"/>
+      <stop offset=".5" stop-color="#21a7f8"/>
+      <stop offset="1" stop-color="#545cf3"/>
+    </linearGradient>
+  </defs>
+  <!-- Unified custom cloud silhouette; negative space forms the N. -->
+  <path fill="url(#cloud)" fill-rule="evenodd" d="M28 73C14 73 5 63 5 50c0-12 9-22 21-24C33 12 47 5 62 6c18 0 32 11 37 27 14 0 24 9 24 21 0 11-9 19-21 19H79V60h22c5 0 9-3 9-7 0-5-4-9-10-9h-11C87 28 77 20 62 20c-13 0-24 7-28 19h-8c-5 0-9 5-9 11 0 7 5 10 11 10h12v13H28Z"/>
+  <path d="M40 73V43a6.5 6.5 0 0 1 11.1-4.6L79 65.9V38h13v35H76L53 50v23H40Z" fill="#e7f7ff"/>
+  <path d="M76 76 92 76 100 81 76 81Z" fill="#5c7df5"/>
+  <circle cx="103" cy="17" r="4.8" fill="#87eaff"/>
+  <circle cx="113" cy="8" r="2.2" fill="#87eaff" opacity=".8"/>
+</svg>
