@@ -1,6 +1,6 @@
 # Cyverax Nova
 
-![NovaCloud](docs/branding/novacloud.svg)
+<img src="docs/branding/novacloud.svg" alt="NovaCloud" width="218">
 
 > **Proprietary software — active development.** Cyverax Nova is not open source. Development/evaluation access does not grant production-use rights. A valid Cyverax Nova license is required for authorized production, commercial, or continued licensed use. See [LICENSE](LICENSE).
 
